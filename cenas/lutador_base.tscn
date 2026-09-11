@@ -1,0 +1,19 @@
+[gd_scene format=3 uid="uid://bk2bdutdi6siv"]
+
+[ext_resource type="Script" uid="uid://ifvubuhn1l6a" path="res://cenas/LutadorBase.gd" id="1_qm4f7"]
+
+[sub_resource type="CapsuleShape2D" id="CapsuleShape2D_yc3ac"]
+radius = 44.0
+height = 202.0
+
+[node name="CharacterBody2D" type="CharacterBody2D" unique_id=1826808354]
+script = ExtResource("1_qm4f7")
+
+[node name="Sprite" type="Sprite2D" parent="." unique_id=393668417]
+
+[node name="Shape" type="CollisionShape2D" parent="." unique_id=444805168]
+shape = SubResource("CapsuleShape2D_yc3ac")
+
+[node name="Anim" type="AnimationPlayer" parent="." unique_id=498226335]
+
+[node name="Sound" type="AudioStreamPlayer2D" parent="." unique_id=1660003308]
