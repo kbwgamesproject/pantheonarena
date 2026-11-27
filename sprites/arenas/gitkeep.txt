@@ -1,0 +1,1 @@
+# Salve os backgrounds das arenas nesta pasta (ex.: cath_church_bg.png).

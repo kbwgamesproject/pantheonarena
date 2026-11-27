@@ -1,113 +1,773 @@
 class_name LutadorBase
 extends CharacterBody2D
 
+## Cena/Script base para todos os lutadores de Pantheon Arena.
+## Centraliza física, máquina de estados universal, leitura filtrada de inputs (P1/P2),
+## orientação voltada ao oponente, Hurtbox/Hitbox e golpes universais.
+## Dimensão padrão em pé: 120 x 220 pixels (origem no centro do corpo).
+
+signal facing_changed(new_facing: int)
+signal state_changed(old_state: State, new_state: State)
+signal attack_started(attack_id: String)
+signal attack_finished(attack_id: String)
+signal health_changed(current_health: float, max_health: float)
+signal hit_taken(hit_data: Dictionary, was_blocked: bool)
+signal defeated(fighter: LutadorBase)
+
+const FighterInputScript := preload("res://scripts/FighterInput.gd")
+const HurtboxScript := preload("res://scripts/Hurtbox.gd")
+const HitboxScript := preload("res://scripts/Hitbox.gd")
+
+enum State {
+	IDLE,
+	WALK_FORWARD,
+	WALK_BACK,
+	RUN,
+	CROUCH,
+	JUMP,
+	FALL,
+	BLOCK,
+	CROUCH_BLOCK,
+	ATTACK,
+	HITSTUN,
+	BLOCKSTUN,
+	KNOCKDOWN,
+	KO,
+}
+
 # --- PROPRIEDADES CONFIGURÁVEIS ---
-@export_group("Identificação do Jogador")
-@export var player_id: int = 1 # 1 para P1, 2 para P2
+@export_group("Identificação e Oponente")
+@export var player_id: int = 1 ## 1 para P1, 2 para P2
+@export var opponent: Node2D = null ## Se vazio, busca automaticamente no grupo "lutadores"
 
 @export_group("Física e Movimento")
-@export var SPEED: float = 220.0
-@export var JUMP_VELOCITY: float = -550.0
+@export var walk_speed: float = 220.0
+@export var run_speed: float = 360.0
+@export var jump_velocity: float = -550.0
+@export var jump_horizontal_speed: float = 240.0
+@export var ground_friction: float = 1100.0
+@export var pushbox_min_distance: float = 88.0
+@export var attack_fallback_duration: float = 0.25
 
-# Obtenção da gravidade configurada nas configurações do projeto
+@export_group("Combate e Vida")
+@export var max_health: float = 100.0
+@export var knockdown_duration: float = 0.8
+
+# Gravidade configurada no projeto
 var gravity: float = ProjectSettings.get_setting("physics/2d/default_gravity")
 
 # Referências para os nós filhos
 @onready var sprite: Sprite2D = $Sprite
 @onready var anim: AnimationPlayer = $Anim
 @onready var shape: CollisionShape2D = $Shape
+@onready var sound: AudioStreamPlayer2D = $Sound
+@onready var hurtbox: HurtboxScript = $Hurtbox
+@onready var hitbox: HitboxScript = $Hitbox
 
-# Estado atual do lutador
-var is_attaking: bool = false
+# Componentes e estado atual do lutador
+var fighter_input: FighterInputScript
+var current_state: State = State.IDLE
+var facing_direction: int = 1 ## 1 = olhando para direita, -1 = olhando para esquerda
+var current_health: float = 100.0
+var is_attacking: bool = false
+var is_crouching: bool = false
+var is_blocking: bool = false
+var current_attack_id: String = ""
+
+var _base_sprite_offset: Vector2 = Vector2.ZERO
+var _air_move_dir: int = 0
+var _state_timer: float = 0.0
+var _attack_elapsed: float = 0.0
+var _attack_hitbox_triggered: bool = false
+var _attack_hitbox_closed: bool = false
+var _current_attack_data: Dictionary = {}
+var _attack_catalog: Dictionary = {}
+
+
+func _ready() -> void:
+	add_to_group("lutadores")
+	current_health = max_health
+	health_changed.emit(current_health, max_health)
+
+	if sprite:
+		_base_sprite_offset = sprite.offset
+	if anim and not anim.animation_finished.is_connected(_on_animation_finished):
+		anim.animation_finished.connect(_on_animation_finished)
+	if hurtbox:
+		hurtbox.fighter = self
+	if hitbox:
+		hitbox.fighter = self
+
+	fighter_input = FighterInputScript.new(player_id)
+	_registrar_comandos_base()
+	_registrar_comandos_personagem()
+	_construir_catalogo_ataques_base()
+	_registrar_ataques_personagem()
+
+	# Orientação inicial padrão: P1 olha para a direita, P2 para a esquerda
+	_aplicar_orientacao(1 if player_id == 1 else -1)
+	_transition_to(State.IDLE, true)
+	call_deferred("_encontrar_oponente_automatico")
+
 
 func _physics_process(delta: float) -> void:
-	# 1. Aplicação da Gravidade
-	if not is_on_floor():
+	if fighter_input == null:
+		return
+
+	# 1. Atualiza leitura filtrada do controle/teclado e buffer de comandos
+	fighter_input.update(delta, facing_direction)
+
+	# 2. Gravidade universal
+	var was_on_floor := is_on_floor()
+	if not was_on_floor:
 		velocity.y += gravity * delta
 
-	# Se estiver atacando, trava a movimentação básica
-	if is_attaking:
-		move_and_slide()
-		return
+	# 3. Execução da Máquina de Estados
+	match current_state:
+		State.KO:
+			_process_state_ko(delta)
+		State.KNOCKDOWN:
+			_process_state_knockdown(delta)
+		State.HITSTUN, State.BLOCKSTUN:
+			_process_state_stun(delta)
+		State.ATTACK:
+			_process_state_attack(delta)
+		_:
+			_process_state_locomotion(delta)
 
-	# 2. Leitura de Pulo
-	if is_action_just_pressed("jump") and is_on_floor():
-		velocity.y = JUMP_VELOCITY
-
-	# 3. Leitura de Movimento Horizontal
-	var direction := get_horizontal_input()
-	if direction != 0:
-		velocity.x = direction * SPEED
-	else:
-		velocity.x = move_toward(velocity.x, 0, SPEED)
-
-	# 4. Execução da Física
+	# 4. Física e separação de pushbox
 	move_and_slide()
+	_resolver_separacao_oponente()
 
-	# 5. Atualização do Direcionamento do Sprite e Animações
-	atualizar_orientacao(direction)
-	atualizar_animacao(direction)
+	# Ao aterrissar fora de stun/KO, atualiza orientação e estado
+	if not was_on_floor and is_on_floor():
+		_air_move_dir = 0
+		if current_state in [State.JUMP, State.FALL]:
+			atualizar_orientacao()
+			_atualizar_estado_locomocao_chao(fighter_input.get_horizontal_axis())
 
-# --- SISTEMA DE FILTRO DE INPUT POR JOGADOR ---
-func get_horizontal_input() -> float:
-	var dir := 0.0
-	
-	# Leitura de Controles (Joypads) baseada no ID do dispositivo
-	# P1 lê Joypad 0, P2 lê Joypad 1
-	var target_device := player_id - 1
-	
-	# Checa e processa se o comando vem do joypad correto
-	var axis_x := Input.get_axis("left", "right")
-	if axis_x != 0:
-		# Filtro genérico: em um sistema completo, valida-se event.device
-		dir = axis_x
 
-	# Suporte opcional ao teclado para P2
-	if player_id == 2:
-		var p2_teclado := Input.get_axis("p2_teclado_left", "p2_teclado_right")
-		if p2_teclado != 0:
-			dir = p2_teclado
-
-	return dir
-
-func is_action_just_pressed(action_name: String) -> bool:
-	# Retorna verdadeiro apenas se a ação pertence ao dispositivo/mapeamento correto
-	if player_id == 2 and Input.is_action_just_pressed("p2_teclado_" + action_name):
-		return true
-	return Input.is_action_just_pressed(action_name)
-
-# --- GERENCIAMENTO DE VISUAL E ANIMAÇÃO ---
-func atualizar_orientacao(direction: float) -> void:
-	# Em jogos de luta 2D, o lado para onde o personagem olha é crítico.
-	# Por padrão, P1 olha para a direita e P2 olha para a esquerda.
-	if direction > 0:
-		sprite.flip_h = false
-	elif direction < 0:
-		sprite.flip_h = true
-
-func atualizar_animacao(direction: float) -> void:
-	if not is_on_floor():
-		if velocity.y < 0:
-			tocar_animacao("jump")
-		else:
-			tocar_animacao("fall")
+# --- MÁQUINA DE ESTADOS ---
+func _transition_to(new_state: State, force: bool = false) -> void:
+	if not force and current_state == new_state:
 		return
 
-	if direction != 0:
-		# Verifica se está andando para frente ou para trás baseado para onde o sprite olha
-		var andando_para_frente := (direction > 0 and not sprite.flip_h) or (direction < 0 and sprite.flip_h)
-		if andando_para_frente:
-			tocar_animacao("walk_forward")
+	var old_state := current_state
+	_exit_state(old_state)
+	current_state = new_state
+	_enter_state(new_state)
+	state_changed.emit(old_state, new_state)
+
+
+func _exit_state(state: State) -> void:
+	if state == State.ATTACK:
+		if hitbox and hitbox.is_active:
+			hitbox.deactivate()
+		is_attacking = false
+		_attack_hitbox_triggered = false
+		_attack_hitbox_closed = false
+		_attack_elapsed = 0.0
+		var finished_id := current_attack_id
+		current_attack_id = ""
+		_current_attack_data.clear()
+		if not finished_id.is_empty():
+			attack_finished.emit(finished_id)
+
+
+func _enter_state(state: State) -> void:
+	is_blocking = (state == State.BLOCK or state == State.CROUCH_BLOCK)
+	is_crouching = (state == State.CROUCH or state == State.CROUCH_BLOCK)
+
+	if hurtbox:
+		match state:
+			State.CROUCH, State.CROUCH_BLOCK:
+				hurtbox.set_invulnerable(false)
+				hurtbox.set_crouching()
+			State.JUMP, State.FALL:
+				hurtbox.set_invulnerable(false)
+				hurtbox.set_airborne()
+			State.KNOCKDOWN, State.KO:
+				hurtbox.set_knockdown()
+				hurtbox.set_invulnerable(true)
+			State.ATTACK:
+				hurtbox.set_invulnerable(false)
+				if _current_attack_data.get("hurtbox_profile", "standing") == "crouch":
+					hurtbox.set_crouching()
+				elif not is_on_floor():
+					hurtbox.set_airborne()
+				else:
+					hurtbox.set_standing()
+			_:
+				hurtbox.set_invulnerable(false)
+				hurtbox.set_standing()
+
+	match state:
+		State.IDLE:
+			tocar_primeira_animacao(["idle"])
+		State.WALK_FORWARD:
+			tocar_primeira_animacao(["walk_forward"])
+		State.WALK_BACK:
+			tocar_primeira_animacao(["walk_back"])
+		State.RUN:
+			tocar_primeira_animacao(["run", "walk_forward"])
+		State.CROUCH:
+			tocar_primeira_animacao(["crouch", "idle"])
+		State.BLOCK:
+			tocar_primeira_animacao(["block", "idle"])
+		State.CROUCH_BLOCK:
+			tocar_primeira_animacao(["crouch_block", "block", "crouch"])
+		State.JUMP:
+			var rel_air := _air_move_dir * facing_direction
+			if rel_air > 0:
+				tocar_primeira_animacao(["jump_forward", "jump"])
+			elif rel_air < 0:
+				tocar_primeira_animacao(["jump_back", "jump"])
+			else:
+				tocar_primeira_animacao(["jump"])
+		State.FALL:
+			tocar_primeira_animacao(["fall", "jump"])
+		State.HITSTUN:
+			tocar_primeira_animacao(["hitstun", "hit", "idle"])
+		State.BLOCKSTUN:
+			if is_crouching:
+				tocar_primeira_animacao(["crouch_block", "block"])
+			else:
+				tocar_primeira_animacao(["block", "idle"])
+		State.KNOCKDOWN:
+			tocar_primeira_animacao(["knockdown", "fall", "idle"])
+		State.KO:
+			tocar_primeira_animacao(["ko", "knockdown", "idle"])
+
+
+func _process_state_locomotion(_delta: float) -> void:
+	atualizar_orientacao()
+
+	var h_dir := fighter_input.get_horizontal_axis()
+	var v_dir := fighter_input.get_vertical_axis()
+	var grounded := is_on_floor()
+
+	if grounded:
+		_air_move_dir = 0
+		var want_block := fighter_input.is_pressed("block")
+		var want_crouch := v_dir > 0
+
+		# Bloqueio tem prioridade defensiva; ataques só disparam se não estiver bloqueando
+		if not want_block:
+			var comando := fighter_input.poll_command(true)
+			if not comando.is_empty():
+				executar_ataque(comando)
+				return
+
+		if want_block:
+			velocity.x = move_toward(velocity.x, 0.0, walk_speed)
+			_transition_to(State.CROUCH_BLOCK if want_crouch else State.BLOCK)
+		elif want_crouch:
+			velocity.x = move_toward(velocity.x, 0.0, walk_speed)
+			_transition_to(State.CROUCH)
+		elif fighter_input.is_pressed("up"):
+			velocity.y = jump_velocity
+			_air_move_dir = h_dir
+			velocity.x = float(h_dir) * jump_horizontal_speed
+			_transition_to(State.JUMP)
 		else:
-			tocar_animacao("walk_back")
+			var andando_para_frente := (h_dir * facing_direction) > 0
+			var correndo := andando_para_frente and fighter_input.is_pressed("run")
+			var target_speed := run_speed if correndo else walk_speed
+			if h_dir != 0:
+				velocity.x = float(h_dir) * target_speed
+			else:
+				velocity.x = move_toward(velocity.x, 0.0, walk_speed)
+			_atualizar_estado_locomocao_chao(h_dir)
 	else:
-		tocar_animacao("idle")
+		# No ar ainda permite ataques aéreos (ex.: voadora / soco aéreo)
+		var comando_ar := fighter_input.poll_command(false)
+		if not comando_ar.is_empty():
+			executar_ataque(comando_ar)
+			return
+
+		_transition_to(State.JUMP if velocity.y < 0.0 else State.FALL)
+
+
+func _atualizar_estado_locomocao_chao(h_dir: int) -> void:
+	if fighter_input.is_pressed("block"):
+		_transition_to(State.CROUCH_BLOCK if fighter_input.get_vertical_axis() > 0 else State.BLOCK)
+		return
+	if fighter_input.get_vertical_axis() > 0:
+		_transition_to(State.CROUCH)
+		return
+	if h_dir == 0:
+		_transition_to(State.IDLE)
+	elif (h_dir * facing_direction) > 0:
+		_transition_to(State.RUN if fighter_input.is_pressed("run") else State.WALK_FORWARD)
+	else:
+		_transition_to(State.WALK_BACK)
+
+
+func _process_state_attack(delta: float) -> void:
+	if is_on_floor():
+		velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
+
+	_attack_elapsed += delta
+	var startup: float = float(_current_attack_data.get("startup", 0.06))
+	var active: float = float(_current_attack_data.get("active", 0.10))
+	var recovery: float = float(_current_attack_data.get("recovery", 0.16))
+
+	if not _attack_hitbox_triggered and _attack_elapsed >= startup:
+		_attack_hitbox_triggered = true
+		if hitbox:
+			var box_size: Vector2 = _current_attack_data.get("hitbox_size", Vector2(70.0, 40.0))
+			var box_offset: Vector2 = _current_attack_data.get("hitbox_offset", Vector2(60.0, 0.0))
+			hitbox.activate(_current_attack_data, box_size, box_offset, facing_direction)
+
+	if _attack_hitbox_triggered and not _attack_hitbox_closed and _attack_elapsed >= (startup + active):
+		_attack_hitbox_closed = true
+		if hitbox:
+			hitbox.deactivate()
+
+	var total_duration := startup + active + recovery
+	var has_anim := anim != null and anim.has_animation(current_attack_id)
+	if not has_anim and _attack_elapsed >= total_duration:
+		_finalizar_ataque()
+
+
+func _process_state_stun(delta: float) -> void:
+	if is_on_floor():
+		velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
+
+	_state_timer -= delta
+	if _state_timer <= 0.0 and is_on_floor():
+		atualizar_orientacao()
+		_atualizar_estado_locomocao_chao(fighter_input.get_horizontal_axis())
+
+
+func _process_state_knockdown(delta: float) -> void:
+	if is_on_floor():
+		velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
+		_state_timer -= delta
+		if _state_timer <= 0.0:
+			atualizar_orientacao()
+			_transition_to(State.IDLE)
+
+
+func _process_state_ko(delta: float) -> void:
+	if is_on_floor():
+		velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
+
+
+# --- COMBATE, DANO E BLOQUEIO ---
+func receber_golpe(hit_data: Dictionary) -> void:
+	if current_state == State.KO:
+		return
+	if hurtbox and hurtbox.is_invulnerable:
+		return
+
+	var hit_height: int = int(hit_data.get("hit_height", HitboxScript.HitHeight.MID))
+	var attacker_facing: int = int(hit_data.get("attacker_facing", -facing_direction))
+	var knockback: Vector2 = hit_data.get("knockback", Vector2(180.0, 0.0))
+
+	var em_postura_bloqueio := is_on_floor() and (
+		current_state == State.BLOCK
+		or current_state == State.CROUCH_BLOCK
+		or current_state == State.BLOCKSTUN
+	)
+	var bloqueou := false
+	if em_postura_bloqueio:
+		var segurando_agachado := current_state == State.CROUCH_BLOCK or fighter_input.get_vertical_axis() > 0
+		if segurando_agachado:
+			# Bloqueio agachado defende LOW e MID; overheads HIGH passam por cima da guarda baixa
+			bloqueou = (hit_height != HitboxScript.HitHeight.HIGH)
+		else:
+			# Bloqueio em pé defende HIGH e MID; rasteiras LOW acertam as pernas
+			bloqueou = (hit_height != HitboxScript.HitHeight.LOW)
+
+	if bloqueou:
+		var chip: float = float(hit_data.get("chip_damage", 2.0))
+		current_health = maxf(0.0, current_health - chip)
+		health_changed.emit(current_health, max_health)
+		velocity.x = knockback.x * 0.5 * float(attacker_facing)
+		_state_timer = float(hit_data.get("blockstun", 0.18))
+		hit_taken.emit(hit_data, true)
+		if current_health <= 0.0:
+			_transition_to(State.KO)
+			defeated.emit(self)
+		else:
+			_transition_to(State.BLOCKSTUN, true)
+		return
+
+	# Golpe acertou sem defesa
+	var damage: float = float(hit_data.get("damage", 10.0))
+	current_health = maxf(0.0, current_health - damage)
+	health_changed.emit(current_health, max_health)
+	velocity = Vector2(knockback.x * float(attacker_facing), knockback.y)
+	hit_taken.emit(hit_data, false)
+
+	if current_health <= 0.0:
+		if velocity.y == 0.0:
+			velocity.y = -220.0
+		_transition_to(State.KO)
+		defeated.emit(self)
+	elif bool(hit_data.get("causes_knockdown", false)):
+		_state_timer = knockdown_duration
+		_transition_to(State.KNOCKDOWN, true)
+	else:
+		_state_timer = float(hit_data.get("hitstun", 0.28))
+		_transition_to(State.HITSTUN, true)
+
+
+# --- REGISTRO ESCALONÁVEL DE COMANDOS E FRAME DATA ---
+func _registrar_comandos_base() -> void:
+	fighter_input.register_commands([
+		{
+			"id": "sweep",
+			"actions": ["low_kick"],
+			"required_dirs": FighterInputScript.BACK_DIRS,
+			"air_state": FighterInputScript.AirState.GROUNDED,
+			"priority": 200,
+		},
+		{
+			"id": "spinning_kick",
+			"actions": ["high_kick"],
+			"required_dirs": FighterInputScript.BACK_DIRS,
+			"air_state": FighterInputScript.AirState.GROUNDED,
+			"priority": 200,
+		},
+		{
+			"id": "uppercut",
+			"actions": ["high_punch"],
+			"required_dirs": FighterInputScript.DOWN_DIRS,
+			"air_state": FighterInputScript.AirState.GROUNDED,
+			"priority": 200,
+		},
+		{
+			"id": "spinning_punch",
+			"actions": ["low_punch"],
+			"required_dirs": FighterInputScript.BACK_DIRS,
+			"air_state": FighterInputScript.AirState.GROUNDED,
+			"priority": 200,
+		},
+		{
+			"id": "high_punch",
+			"actions": ["high_punch"],
+			"air_state": FighterInputScript.AirState.ANY,
+			"priority": 100,
+		},
+		{
+			"id": "low_punch",
+			"actions": ["low_punch"],
+			"air_state": FighterInputScript.AirState.ANY,
+			"priority": 100,
+		},
+		{
+			"id": "high_kick",
+			"actions": ["high_kick"],
+			"air_state": FighterInputScript.AirState.ANY,
+			"priority": 100,
+		},
+		{
+			"id": "low_kick",
+			"actions": ["low_kick"],
+			"air_state": FighterInputScript.AirState.ANY,
+			"priority": 100,
+		},
+	])
+
+
+func _construir_catalogo_ataques_base() -> void:
+	# Corpo em pé: 120 x 220 px (centro em 0,0; largura -60..+60; pés em y=+110).
+	# Socos, chutes, rasteira e golpes giratórios projetam além dos 120 px do corpo.
+	_attack_catalog = {
+		"high_punch": {
+			"attack_id": "high_punch",
+			"startup": 0.06,
+			"active": 0.08,
+			"recovery": 0.14,
+			"hitbox_size": Vector2(100.0, 42.0),
+			"hitbox_offset": Vector2(70.0, -48.0),
+			"damage": 10.0,
+			"chip_damage": 2.0,
+			"knockback": Vector2(150.0, 0.0),
+			"hitstun": 0.24,
+			"blockstun": 0.14,
+			"hit_height": HitboxScript.HitHeight.HIGH,
+			"causes_knockdown": false,
+		},
+		"low_punch": {
+			"attack_id": "low_punch",
+			"startup": 0.05,
+			"active": 0.08,
+			"recovery": 0.12,
+			"hitbox_size": Vector2(96.0, 40.0),
+			"hitbox_offset": Vector2(68.0, -5.0),
+			"damage": 8.0,
+			"chip_damage": 1.0,
+			"knockback": Vector2(120.0, 0.0),
+			"hitstun": 0.20,
+			"blockstun": 0.12,
+			"hit_height": HitboxScript.HitHeight.MID,
+			"causes_knockdown": false,
+		},
+		"high_kick": {
+			"attack_id": "high_kick",
+			"startup": 0.09,
+			"active": 0.10,
+			"recovery": 0.18,
+			"hitbox_size": Vector2(116.0, 46.0),
+			"hitbox_offset": Vector2(80.0, -54.0),
+			"damage": 14.0,
+			"chip_damage": 3.0,
+			"knockback": Vector2(210.0, 0.0),
+			"hitstun": 0.30,
+			"blockstun": 0.18,
+			"hit_height": HitboxScript.HitHeight.HIGH,
+			"causes_knockdown": false,
+		},
+		"low_kick": {
+			"attack_id": "low_kick",
+			"startup": 0.07,
+			"active": 0.09,
+			"recovery": 0.15,
+			"hitbox_size": Vector2(110.0, 42.0),
+			"hitbox_offset": Vector2(76.0, 46.0),
+			"damage": 10.0,
+			"chip_damage": 2.0,
+			"knockback": Vector2(140.0, 0.0),
+			"hitstun": 0.22,
+			"blockstun": 0.14,
+			"hit_height": HitboxScript.HitHeight.LOW,
+			"causes_knockdown": false,
+		},
+		"sweep": {
+			"attack_id": "sweep",
+			"startup": 0.10,
+			"active": 0.12,
+			"recovery": 0.26,
+			"hitbox_size": Vector2(132.0, 40.0),
+			"hitbox_offset": Vector2(90.0, 88.0),
+			"hurtbox_profile": "crouch",
+			"damage": 12.0,
+			"chip_damage": 2.0,
+			"knockback": Vector2(120.0, -180.0),
+			"hitstun": 0.35,
+			"blockstun": 0.20,
+			"hit_height": HitboxScript.HitHeight.LOW,
+			"causes_knockdown": true,
+		},
+		"spinning_kick": {
+			"attack_id": "spinning_kick",
+			"startup": 0.11,
+			"active": 0.12,
+			"recovery": 0.24,
+			"hitbox_size": Vector2(128.0, 52.0),
+			"hitbox_offset": Vector2(76.0, -28.0),
+			"damage": 16.0,
+			"chip_damage": 3.0,
+			"knockback": Vector2(280.0, -120.0),
+			"hitstun": 0.34,
+			"blockstun": 0.22,
+			"hit_height": HitboxScript.HitHeight.MID,
+			"causes_knockdown": false,
+		},
+		"uppercut": {
+			"attack_id": "uppercut",
+			"startup": 0.08,
+			"active": 0.12,
+			"recovery": 0.28,
+			"hitbox_size": Vector2(82.0, 130.0),
+			"hitbox_offset": Vector2(60.0, -65.0),
+			"damage": 18.0,
+			"chip_damage": 4.0,
+			"knockback": Vector2(190.0, -420.0),
+			"hitstun": 0.42,
+			"blockstun": 0.22,
+			"hit_height": HitboxScript.HitHeight.MID,
+			"causes_knockdown": true,
+		},
+		"spinning_punch": {
+			"attack_id": "spinning_punch",
+			"startup": 0.09,
+			"active": 0.11,
+			"recovery": 0.22,
+			"hitbox_size": Vector2(124.0, 48.0),
+			"hitbox_offset": Vector2(68.0, -24.0),
+			"damage": 14.0,
+			"chip_damage": 3.0,
+			"knockback": Vector2(250.0, -60.0),
+			"hitstun": 0.30,
+			"blockstun": 0.18,
+			"hit_height": HitboxScript.HitHeight.MID,
+			"causes_knockdown": false,
+		},
+	}
+
+
+## Métodos virtuais para os lutadores herdados registrarem comandos e ataques específicos.
+func _registrar_comandos_personagem() -> void:
+	pass
+
+
+func _registrar_ataques_personagem() -> void:
+	pass
+
+
+func registrar_ataque(attack_id: String, dados: Dictionary) -> void:
+	var entry := dados.duplicate(true)
+	entry["attack_id"] = attack_id
+	_attack_catalog[attack_id] = entry
+
+
+# --- ORIENTAÇÃO AUTOMÁTICA E PUSHBOX ---
+func _encontrar_oponente_automatico() -> void:
+	if is_instance_valid(opponent):
+		atualizar_orientacao()
+		return
+
+	var tree := get_tree()
+	if tree == null:
+		return
+
+	for node in tree.get_nodes_in_group("lutadores"):
+		if node == self:
+			continue
+		if node is LutadorBase and node.player_id != player_id:
+			opponent = node
+			atualizar_orientacao()
+			return
+
+
+func set_opponent(target: Node2D) -> void:
+	opponent = target
+	atualizar_orientacao()
+
+
+func atualizar_orientacao() -> void:
+	if not is_on_floor() or is_attacking:
+		return
+	if current_state in [State.HITSTUN, State.BLOCKSTUN, State.KNOCKDOWN, State.KO]:
+		return
+	if not is_instance_valid(opponent):
+		return
+
+	var dx := opponent.global_position.x - global_position.x
+	if absf(dx) <= 1.0:
+		return
+
+	_aplicar_orientacao(1 if dx > 0.0 else -1)
+
+
+func _aplicar_orientacao(novo_facing: int) -> void:
+	var mudou := novo_facing != facing_direction
+	facing_direction = novo_facing
+	_atualizar_sprite_transform()
+	if hitbox:
+		hitbox.set_facing(facing_direction)
+	if mudou:
+		facing_changed.emit(facing_direction)
+
+
+func set_sprite_base_offset(new_offset: Vector2) -> void:
+	_base_sprite_offset = new_offset
+	_atualizar_sprite_transform()
+
+
+func _atualizar_sprite_transform() -> void:
+	if sprite:
+		sprite.flip_h = (facing_direction < 0)
+		sprite.offset = Vector2(_base_sprite_offset.x * float(facing_direction), _base_sprite_offset.y)
+
+
+func _resolver_separacao_oponente() -> void:
+	if not is_instance_valid(opponent):
+		return
+	if current_state == State.KO:
+		return
+	var dy := absf(opponent.global_position.y - global_position.y)
+	if dy >= 180.0:
+		return
+
+	var dx := global_position.x - opponent.global_position.x
+	var abs_dx := absf(dx)
+	if abs_dx >= pushbox_min_distance:
+		return
+
+	var push_dir := -float(facing_direction)
+	if abs_dx > 0.01:
+		push_dir = signf(dx)
+	var overlap := (pushbox_min_distance - abs_dx) * 0.5
+	global_position.x += push_dir * overlap
+	opponent.global_position.x -= push_dir * overlap
+
+
+# --- ANIMAÇÕES E DISPARO DE ATAQUES ---
+func _ao_iniciar_animacao(_nome_anim: String) -> void:
+	pass
+
 
 func tocar_animacao(nome_anim: String) -> void:
-	if anim.has_animation(nome_anim) and anim.current_animation != nome_anim:
+	if anim and anim.has_animation(nome_anim) and anim.current_animation != nome_anim:
+		_ao_iniciar_animacao(nome_anim)
 		anim.play(nome_anim)
+
+
+func tocar_primeira_animacao(candidatas: Array[String]) -> void:
+	if anim == null:
+		return
+	for nome in candidatas:
+		if anim.has_animation(nome):
+			if anim.current_animation != nome:
+				_ao_iniciar_animacao(nome)
+				anim.play(nome)
+			return
+
+
+func executar_ataque(attack_id: String) -> void:
+	is_attacking = true
+	current_attack_id = attack_id
+	_attack_elapsed = 0.0
+	_attack_hitbox_triggered = false
+	_attack_hitbox_closed = false
+
+	if _attack_catalog.has(attack_id):
+		_current_attack_data = _attack_catalog[attack_id].duplicate(true)
+	else:
+		_current_attack_data = {
+			"attack_id": attack_id,
+			"startup": 0.06,
+			"active": 0.10,
+			"recovery": maxf(0.05, attack_fallback_duration - 0.16),
+			"hitbox_size": Vector2(70.0, 40.0),
+			"hitbox_offset": Vector2(60.0, 0.0),
+			"damage": 10.0,
+			"chip_damage": 2.0,
+			"knockback": Vector2(150.0, 0.0),
+			"hitstun": 0.24,
+			"blockstun": 0.14,
+			"hit_height": HitboxScript.HitHeight.MID,
+			"causes_knockdown": false,
+		}
+
+	_transition_to(State.ATTACK, true)
+	attack_started.emit(attack_id)
+
+	if anim and anim.has_animation(attack_id):
+		_ao_iniciar_animacao(attack_id)
+		anim.play(attack_id)
+
+
+func _on_animation_finished(anim_name: StringName) -> void:
+	if current_state == State.ATTACK and String(anim_name) == current_attack_id:
+		_finalizar_ataque()
+
+
+func _finalizar_ataque() -> void:
+	if current_state != State.ATTACK:
+		return
+	atualizar_orientacao()
+	if is_on_floor():
+		_atualizar_estado_locomocao_chao(fighter_input.get_horizontal_axis())
+	else:
+		_transition_to(State.JUMP if velocity.y < 0.0 else State.FALL)
+
 
 # --- MÉTODOS VIRTUAIS (Para serem sobrescritos pelos lutadores herdados) ---
 func executar_especial_1() -> void:
-	# Método base vazio: será sobrescrito em Priest.gd, Monk.gd, etc.
 	pass
