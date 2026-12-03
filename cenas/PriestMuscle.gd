@@ -214,8 +214,7 @@ func _carregar_animacoes() -> void:
 
 func _loop_mode_para(anim_name: String) -> int:
 	const LOOPING := [
-		"idle", "walk_forward", "walk_back", "run", "crouch",
-		"jump", "fall", "block", "crouch_block", "hitstun",
+		"idle", "walk_forward", "walk_back", "run", "hitstun",
 	]
 	if anim_name in LOOPING:
 		return Animation.LOOP_LINEAR

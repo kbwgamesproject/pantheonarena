@@ -713,7 +713,7 @@ func tocar_primeira_animacao(candidatas: Array[String]) -> void:
 		return
 	for nome in candidatas:
 		if anim.has_animation(nome):
-			if anim.current_animation != nome:
+			if anim.assigned_animation != nome:
 				_ao_iniciar_animacao(nome)
 				anim.play(nome)
 			return
