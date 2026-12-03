@@ -190,9 +190,11 @@ func register_command(command: Dictionary) -> void:
 	var entry := {
 		"id": String(command.get("id", "")),
 		"actions": command.get("actions", []),
+		"action_mode": String(command.get("action_mode", "all")), ## "all" (simultâneo) ou "any" (qualquer um dos botões)
 		"required_dirs": command.get("required_dirs", []),
 		"sequence": command.get("sequence", []),
 		"air_state": int(command.get("air_state", AirState.ANY)),
+		"air_diagonal_only": bool(command.get("air_diagonal_only", false)),
 		"priority": int(command.get("priority", 100)),
 	}
 	if entry["id"].is_empty():
@@ -221,18 +223,20 @@ func clear_commands() -> void:
 
 
 ## Avalia todos os comandos registrados por prioridade e retorna o id do primeiro correspondente (ou "").
-func poll_command(is_grounded: bool) -> String:
+func poll_command(is_grounded: bool, is_diagonal_air: bool = false) -> String:
 	for cmd in _commands:
-		if _matches_command(cmd, is_grounded):
+		if _matches_command(cmd, is_grounded, is_diagonal_air):
 			return cmd["id"]
 	return ""
 
 
-func _matches_command(cmd: Dictionary, is_grounded: bool) -> bool:
+func _matches_command(cmd: Dictionary, is_grounded: bool, is_diagonal_air: bool) -> bool:
 	var air_req: int = cmd["air_state"]
 	if air_req == AirState.GROUNDED and not is_grounded:
 		return false
 	if air_req == AirState.AIRBORNE and is_grounded:
+		return false
+	if bool(cmd.get("air_diagonal_only", false)) and (is_grounded or not is_diagonal_air):
 		return false
 
 	var required_dirs: Array = cmd["required_dirs"]
@@ -247,8 +251,13 @@ func _matches_command(cmd: Dictionary, is_grounded: bool) -> bool:
 	if actions.is_empty():
 		return false
 
-	# Pelo menos uma ação precisa ter acabado de ser pressionada, e todas as ações do comando
-	# devem estar ativas ou dentro da janela de simultaneidade.
+	if String(cmd.get("action_mode", "all")) == "any":
+		for act in actions:
+			if is_just_pressed(String(act)):
+				return true
+		return false
+
+	# Modo "all": pelo menos uma ação acabou de ser pressionada e todas estão ativas na janela
 	var any_just_pressed := false
 	for act in actions:
 		var act_str := String(act)

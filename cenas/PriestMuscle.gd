@@ -31,6 +31,10 @@ const ANIMATION_DEFINITIONS: Dictionary = {
 	"low_punch":      {"file": "low_punch.png",      "frames": 4, "fps": 20, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
 	"high_kick":      {"file": "high_kick.png",      "frames": 5, "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(40, 0)},
 	"low_kick":       {"file": "low_kick.png",       "frames": 5, "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(40, 0)},
+	"crouch_punch":   {"file": "crouch_punch.png",   "frames": 4, "fps": 20, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
+	"crouch_kick":    {"file": "crouch_kick.png",    "frames": 5, "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(40, 0)},
+	"flying_punch":   {"file": "flying_punch.png",   "frames": 4, "fps": 16, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
+	"flying_kick":    {"file": "flying_kick.png",    "frames": 4, "fps": 14, "frame_size": Vector2i(200, 220), "offset": Vector2(30, 0)},
 
 	# Combinações (alcance > 120 px)
 	"sweep":          {"file": "sweep.png",          "frames": 5, "fps": 16, "frame_size": Vector2i(220, 220), "offset": Vector2(50, 0)},

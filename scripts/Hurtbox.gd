@@ -13,6 +13,8 @@ signal hit_received(hit_data: Dictionary)
 @export var crouch_offset: Vector2 = Vector2(0.0, 42.0) ## Mantém a base nos pés (y = +110)
 @export var air_size: Vector2 = Vector2(110.0, 180.0)
 @export var air_offset: Vector2 = Vector2(0.0, -10.0)
+@export var flying_attack_size: Vector2 = Vector2(120.0, 110.0) ## Metade da altura em pé (220 / 2 = 110)
+@export var flying_attack_offset: Vector2 = Vector2(0.0, -15.0)
 @export var knockdown_size: Vector2 = Vector2(180.0, 70.0)
 @export var knockdown_offset: Vector2 = Vector2(0.0, 75.0)
 
@@ -65,6 +67,10 @@ func set_crouching() -> void:
 
 func set_airborne() -> void:
 	set_box_profile(air_size, air_offset)
+
+
+func set_flying_attack() -> void:
+	set_box_profile(flying_attack_size, flying_attack_offset)
 
 
 func set_knockdown() -> void:

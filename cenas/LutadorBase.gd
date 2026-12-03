@@ -80,6 +80,7 @@ var _state_timer: float = 0.0
 var _attack_elapsed: float = 0.0
 var _attack_hitbox_triggered: bool = false
 var _attack_hitbox_closed: bool = false
+var _attack_started_in_air: bool = false
 var _current_attack_data: Dictionary = {}
 var _attack_catalog: Dictionary = {}
 
@@ -191,8 +192,11 @@ func _enter_state(state: State) -> void:
 				hurtbox.set_invulnerable(true)
 			State.ATTACK:
 				hurtbox.set_invulnerable(false)
-				if _current_attack_data.get("hurtbox_profile", "standing") == "crouch":
+				var profile: String = String(_current_attack_data.get("hurtbox_profile", "standing"))
+				if profile == "crouch":
 					hurtbox.set_crouching()
+				elif profile == "flying_attack":
+					hurtbox.set_flying_attack()
 				elif not is_on_floor():
 					hurtbox.set_airborne()
 				else:
@@ -279,8 +283,8 @@ func _process_state_locomotion(_delta: float) -> void:
 				velocity.x = move_toward(velocity.x, 0.0, walk_speed)
 			_atualizar_estado_locomocao_chao(h_dir)
 	else:
-		# No ar ainda permite ataques aéreos (ex.: voadora / soco aéreo)
-		var comando_ar := fighter_input.poll_command(false)
+		# No ar permite ataques aéreos (voadora / flying_punch na diagonal, ou normais no pulo vertical)
+		var comando_ar := fighter_input.poll_command(false, _air_move_dir != 0)
 		if not comando_ar.is_empty():
 			executar_ataque(comando_ar)
 			return
@@ -305,6 +309,10 @@ func _atualizar_estado_locomocao_chao(h_dir: int) -> void:
 
 func _process_state_attack(delta: float) -> void:
 	if is_on_floor():
+		if _attack_started_in_air and bool(_current_attack_data.get("cancel_on_land", false)):
+			_air_move_dir = 0
+			_finalizar_ataque()
+			return
 		velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
 
 	_attack_elapsed += delta
@@ -323,6 +331,9 @@ func _process_state_attack(delta: float) -> void:
 		_attack_hitbox_closed = true
 		if hitbox:
 			hitbox.deactivate()
+
+	if bool(_current_attack_data.get("cancel_on_land", false)) and not is_on_floor():
+		return
 
 	var total_duration := startup + active + recovery
 	var has_anim := anim != null and anim.has_animation(current_attack_id)
@@ -436,6 +447,37 @@ func _registrar_comandos_base() -> void:
 			"actions": ["high_punch"],
 			"required_dirs": FighterInputScript.DOWN_DIRS,
 			"air_state": FighterInputScript.AirState.GROUNDED,
+			"priority": 200,
+		},
+		{
+			"id": "crouch_punch",
+			"actions": ["low_punch"],
+			"required_dirs": FighterInputScript.DOWN_DIRS,
+			"air_state": FighterInputScript.AirState.GROUNDED,
+			"priority": 200,
+		},
+		{
+			"id": "crouch_kick",
+			"actions": ["high_kick", "low_kick"],
+			"action_mode": "any",
+			"required_dirs": FighterInputScript.DOWN_DIRS,
+			"air_state": FighterInputScript.AirState.GROUNDED,
+			"priority": 200,
+		},
+		{
+			"id": "flying_kick",
+			"actions": ["high_kick", "low_kick"],
+			"action_mode": "any",
+			"air_state": FighterInputScript.AirState.AIRBORNE,
+			"air_diagonal_only": true,
+			"priority": 200,
+		},
+		{
+			"id": "flying_punch",
+			"actions": ["high_punch", "low_punch"],
+			"action_mode": "any",
+			"air_state": FighterInputScript.AirState.AIRBORNE,
+			"air_diagonal_only": true,
 			"priority": 200,
 		},
 		{
@@ -597,6 +639,72 @@ func _construir_catalogo_ataques_base() -> void:
 			"hit_height": HitboxScript.HitHeight.MID,
 			"causes_knockdown": false,
 		},
+		"crouch_punch": {
+			"attack_id": "crouch_punch",
+			"startup": 0.05,
+			"active": 0.08,
+			"recovery": 0.12,
+			"hitbox_size": Vector2(96.0, 38.0),
+			"hitbox_offset": Vector2(68.0, 46.0),
+			"hurtbox_profile": "crouch",
+			"damage": 7.0,
+			"chip_damage": 1.0,
+			"knockback": Vector2(110.0, 0.0),
+			"hitstun": 0.20,
+			"blockstun": 0.12,
+			"hit_height": HitboxScript.HitHeight.MID,
+			"causes_knockdown": false,
+		},
+		"crouch_kick": {
+			"attack_id": "crouch_kick",
+			"startup": 0.06,
+			"active": 0.09,
+			"recovery": 0.15,
+			"hitbox_size": Vector2(112.0, 38.0),
+			"hitbox_offset": Vector2(78.0, 68.0),
+			"hurtbox_profile": "crouch",
+			"damage": 9.0,
+			"chip_damage": 2.0,
+			"knockback": Vector2(130.0, 0.0),
+			"hitstun": 0.22,
+			"blockstun": 0.14,
+			"hit_height": HitboxScript.HitHeight.LOW,
+			"causes_knockdown": false,
+		},
+		"flying_kick": {
+			"attack_id": "flying_kick",
+			"startup": 0.05,
+			"active": 1.20,
+			"recovery": 0.10,
+			"cancel_on_land": true,
+			"hitbox_size": Vector2(118.0, 52.0),
+			"hitbox_offset": Vector2(76.0, 12.0),
+			"hurtbox_profile": "flying_attack",
+			"damage": 14.0,
+			"chip_damage": 3.0,
+			"knockback": Vector2(220.0, -140.0),
+			"hitstun": 0.32,
+			"blockstun": 0.18,
+			"hit_height": HitboxScript.HitHeight.HIGH,
+			"causes_knockdown": false,
+		},
+		"flying_punch": {
+			"attack_id": "flying_punch",
+			"startup": 0.04,
+			"active": 1.20,
+			"recovery": 0.10,
+			"cancel_on_land": true,
+			"hitbox_size": Vector2(104.0, 44.0),
+			"hitbox_offset": Vector2(70.0, -18.0),
+			"hurtbox_profile": "flying_attack",
+			"damage": 11.0,
+			"chip_damage": 2.0,
+			"knockback": Vector2(170.0, -80.0),
+			"hitstun": 0.26,
+			"blockstun": 0.15,
+			"hit_height": HitboxScript.HitHeight.HIGH,
+			"causes_knockdown": false,
+		},
 	}
 
 
@@ -725,6 +833,7 @@ func executar_ataque(attack_id: String) -> void:
 	_attack_elapsed = 0.0
 	_attack_hitbox_triggered = false
 	_attack_hitbox_closed = false
+	_attack_started_in_air = not is_on_floor()
 
 	if _attack_catalog.has(attack_id):
 		_current_attack_data = _attack_catalog[attack_id].duplicate(true)
@@ -755,6 +864,8 @@ func executar_ataque(attack_id: String) -> void:
 
 func _on_animation_finished(anim_name: StringName) -> void:
 	if current_state == State.ATTACK and String(anim_name) == current_attack_id:
+		if bool(_current_attack_data.get("cancel_on_land", false)) and not is_on_floor():
+			return
 		_finalizar_ataque()
 
 

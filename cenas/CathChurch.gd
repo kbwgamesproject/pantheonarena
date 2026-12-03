@@ -29,12 +29,20 @@ const HudCombateScript := preload("res://cenas/HudCombate.gd")
 var time_remaining: float = 99.0
 var match_over: bool = false
 var _banner_timer: float = 0.0
+var _prev_p1_x: float = 0.0
+var _prev_p2_x: float = 0.0
 
 
 func _ready() -> void:
+	# Executa após os lutadores no mesmo frame físico para travar limites sem jitter visual
+	process_physics_priority = 100
 	_carregar_background()
 	_configurar_camera()
 	_iniciar_round()
+	if is_instance_valid(player1):
+		_prev_p1_x = player1.global_position.x
+	if is_instance_valid(player2):
+		_prev_p2_x = player2.global_position.x
 
 
 func _physics_process(delta: float) -> void:
@@ -120,15 +128,42 @@ func _atualizar_camera_e_limites(delta: float) -> void:
 	player1.global_position.x = clampf(player1.global_position.x, fighter_edge_margin, arena_width - fighter_edge_margin)
 	player2.global_position.x = clampf(player2.global_position.x, fighter_edge_margin, arena_width - fighter_edge_margin)
 
-	# Impede que se afastem além da largura visível da tela (estilo MK / SF)
+	# Impede que um lutador afaste/arraste o outro nos extremos visíveis da tela:
+	# quem tentou andar além do limite fica travado na borda sem puxar o oponente.
 	var max_span := viewport_w - (screen_edge_padding * 2.0)
 	var dx := player2.global_position.x - player1.global_position.x
 	if absf(dx) > max_span:
-		var mid_x := (player1.global_position.x + player2.global_position.x) * 0.5
-		var half_span := max_span * 0.5
-		var sign_dx := 1.0 if dx >= 0.0 else -1.0
-		player1.global_position.x = clampf(mid_x - sign_dx * half_span, fighter_edge_margin, arena_width - fighter_edge_margin)
-		player2.global_position.x = clampf(mid_x + sign_dx * half_span, fighter_edge_margin, arena_width - fighter_edge_margin)
+		var p1_is_left := dx >= 0.0
+		var left_f: LutadorBase = player1 if p1_is_left else player2
+		var right_f: LutadorBase = player2 if p1_is_left else player1
+		var left_prev := _prev_p1_x if p1_is_left else _prev_p2_x
+		var right_prev := _prev_p2_x if p1_is_left else _prev_p1_x
+
+		var left_out := maxf(0.0, left_prev - left_f.global_position.x)
+		var right_out := maxf(0.0, right_f.global_position.x - right_prev)
+		var excess := (right_f.global_position.x - left_f.global_position.x) - max_span
+
+		if left_out > 0.0 and right_out <= 0.0:
+			# Apenas o lutador da esquerda tentou sair -> trava ele e preserva o da direita
+			left_f.global_position.x = clampf(right_f.global_position.x - max_span, fighter_edge_margin, arena_width - fighter_edge_margin)
+		elif right_out > 0.0 and left_out <= 0.0:
+			# Apenas o lutador da direita tentou sair -> trava ele e preserva o da esquerda
+			right_f.global_position.x = clampf(left_f.global_position.x + max_span, fighter_edge_margin, arena_width - fighter_edge_margin)
+		elif left_out > 0.0 and right_out > 0.0:
+			var total_out := left_out + right_out
+			left_f.global_position.x += excess * (left_out / total_out)
+			right_f.global_position.x -= excess * (right_out / total_out)
+		else:
+			var mid_x := (left_f.global_position.x + right_f.global_position.x) * 0.5
+			var half_span := max_span * 0.5
+			left_f.global_position.x = clampf(mid_x - half_span, fighter_edge_margin, arena_width - fighter_edge_margin)
+			right_f.global_position.x = clampf(mid_x + half_span, fighter_edge_margin, arena_width - fighter_edge_margin)
+
+		left_f.global_position.x = clampf(left_f.global_position.x, fighter_edge_margin, arena_width - fighter_edge_margin)
+		right_f.global_position.x = clampf(right_f.global_position.x, fighter_edge_margin, arena_width - fighter_edge_margin)
+
+	_prev_p1_x = player1.global_position.x
+	_prev_p2_x = player2.global_position.x
 
 	if arena_camera:
 		var target_cam_x := clampf(
