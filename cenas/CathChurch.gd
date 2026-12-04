@@ -180,6 +180,9 @@ func _on_fighter_defeated(loser: LutadorBase) -> void:
 	if match_over:
 		return
 	match_over = true
+	var winner: LutadorBase = player2 if loser == player1 else player1
+	if is_instance_valid(winner):
+		winner.comemorar_vitoria()
 	var winner_text := "PLAYER 2 WINS!" if loser == player1 else "PLAYER 1 WINS!"
 	if hud:
 		hud.mostrar_banner("K.O.!\n" + winner_text + "\n(Press START)")
@@ -195,8 +198,10 @@ func _encerrar_por_tempo() -> void:
 	var result_text := "DRAW!"
 	if p1_pct > p2_pct:
 		result_text = "PLAYER 1 WINS!"
+		player1.comemorar_vitoria()
 	elif p2_pct > p1_pct:
 		result_text = "PLAYER 2 WINS!"
+		player2.comemorar_vitoria()
 
 	if hud:
 		hud.mostrar_banner("TIME OVER!\n" + result_text + "\n(Press START)")

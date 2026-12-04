@@ -4,147 +4,101 @@ extends LutadorBase
 ## Priest Muscle – primeiro lutador jogável de Pantheon Arena.
 ## Spritesheet: uma PNG por animação (faixa horizontal), com largura/altura adequadas a cada movimento
 ## e offset automático mantendo o centro/pés do corpo alinhados à origem (0,0).
-## Poderes especiais: Holy Crush (uppercut giratório sagrado) e Divine Shield (escudo temporário).
+## Possui 4 slots de golpes especiais (em branco, prontos para definição futura) e animação de vitória de 3 s.
 
 const FIGHTER_NAME := "PRIEST MUSCLE"
 const SPRITE_BASE_PATH := "res://sprites/priest_muscle/"
-const SHIELD_DURATION := 1.8
+const SPECIAL_SLOTS: Array[String] = ["special_1", "special_2", "special_3", "special_4"]
 
 # Mapeamento: nome_animação -> { file, frames, fps, frame_size (Vector2i), offset (Vector2) }
-# Padrão de coordenadas: corpo em pé = 120x220 (centro 0,0; x=-60..+60; pés em y=+110).
-# Offsets positivos em X estendem o quadro para frente (espelhados automaticamente quando vira à esquerda).
-# Offsets negativos em Y estendem o quadro para cima mantendo os pés em y=+110.
 const ANIMATION_DEFINITIONS: Dictionary = {
 	# Movimentação e guarda
-	"idle":           {"file": "idle.png",           "frames": 6, "fps": 8,  "frame_size": Vector2i(120, 220), "offset": Vector2(0, 0)},
-	"walk_forward":   {"file": "walk_forward.png",   "frames": 8, "fps": 10, "frame_size": Vector2i(130, 220), "offset": Vector2(5, 0)},
-	"walk_back":      {"file": "walk_back.png",      "frames": 8, "fps": 10, "frame_size": Vector2i(130, 220), "offset": Vector2(-5, 0)},
-	"run":            {"file": "run.png",            "frames": 6, "fps": 14, "frame_size": Vector2i(150, 220), "offset": Vector2(15, 0)},
-	"crouch":         {"file": "crouch.png",         "frames": 4, "fps": 10, "frame_size": Vector2i(130, 220), "offset": Vector2(0, 0)},
-	"jump":           {"file": "jump.png",           "frames": 4, "fps": 10, "frame_size": Vector2i(140, 220), "offset": Vector2(0, 0)},
-	"fall":           {"file": "fall.png",           "frames": 3, "fps": 10, "frame_size": Vector2i(140, 220), "offset": Vector2(0, 0)},
-	"block":          {"file": "block.png",          "frames": 3, "fps": 10, "frame_size": Vector2i(120, 220), "offset": Vector2(0, 0)},
-	"crouch_block":   {"file": "crouch_block.png",   "frames": 3, "fps": 10, "frame_size": Vector2i(130, 220), "offset": Vector2(0, 0)},
+	"idle":           {"file": "idle.png",           "frames": 6,  "fps": 8,  "frame_size": Vector2i(120, 220), "offset": Vector2(0, 0)},
+	"walk_forward":   {"file": "walk_forward.png",   "frames": 8,  "fps": 13, "frame_size": Vector2i(130, 220), "offset": Vector2(5, 0)},
+	"walk_back":      {"file": "walk_back.png",      "frames": 8,  "fps": 13, "frame_size": Vector2i(130, 220), "offset": Vector2(-5, 0)},
+	"run":            {"file": "run.png",            "frames": 6,  "fps": 18, "frame_size": Vector2i(150, 220), "offset": Vector2(15, 0)},
+	"crouch":         {"file": "crouch.png",         "frames": 4,  "fps": 10, "frame_size": Vector2i(130, 220), "offset": Vector2(0, 0)},
+	"jump":           {"file": "jump.png",           "frames": 4,  "fps": 14, "frame_size": Vector2i(140, 220), "offset": Vector2(0, 0)},
+	"fall":           {"file": "fall.png",           "frames": 3,  "fps": 14, "frame_size": Vector2i(140, 220), "offset": Vector2(0, 0)},
+	"block":          {"file": "block.png",          "frames": 3,  "fps": 40, "frame_size": Vector2i(120, 220), "offset": Vector2(0, 0)},
+	"crouch_block":   {"file": "crouch_block.png",   "frames": 3,  "fps": 40, "frame_size": Vector2i(130, 220), "offset": Vector2(0, 0)},
 
-	# Golpes básicos (quadros alargados para frente para acomodar projeção dos membros)
-	"high_punch":     {"file": "high_punch.png",     "frames": 4, "fps": 20, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
-	"low_punch":      {"file": "low_punch.png",      "frames": 4, "fps": 20, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
-	"high_kick":      {"file": "high_kick.png",      "frames": 5, "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(40, 0)},
-	"low_kick":       {"file": "low_kick.png",       "frames": 5, "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(40, 0)},
-	"crouch_punch":   {"file": "crouch_punch.png",   "frames": 4, "fps": 20, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
-	"crouch_kick":    {"file": "crouch_kick.png",    "frames": 5, "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(40, 0)},
-	"flying_punch":   {"file": "flying_punch.png",   "frames": 4, "fps": 16, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
-	"flying_kick":    {"file": "flying_kick.png",    "frames": 4, "fps": 14, "frame_size": Vector2i(200, 220), "offset": Vector2(30, 0)},
+	# Golpes básicos
+	"high_punch":     {"file": "high_punch.png",     "frames": 4,  "fps": 20, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
+	"low_punch":      {"file": "low_punch.png",      "frames": 4,  "fps": 20, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
+	"high_kick":      {"file": "high_kick.png",      "frames": 5,  "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(40, 0)},
+	"low_kick":       {"file": "low_kick.png",       "frames": 5,  "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(40, 0)},
+	"crouch_punch":   {"file": "crouch_punch.png",   "frames": 4,  "fps": 20, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
+	"crouch_kick":    {"file": "crouch_kick.png",    "frames": 5,  "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(40, 0)},
+	"flying_punch":   {"file": "flying_punch.png",   "frames": 4,  "fps": 16, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
+	"flying_kick":    {"file": "flying_kick.png",    "frames": 4,  "fps": 14, "frame_size": Vector2i(200, 220), "offset": Vector2(30, 0)},
 
-	# Combinações (alcance > 120 px)
-	"sweep":          {"file": "sweep.png",          "frames": 5, "fps": 16, "frame_size": Vector2i(220, 220), "offset": Vector2(50, 0)},
-	"spinning_kick":  {"file": "spinning_kick.png",  "frames": 6, "fps": 16, "frame_size": Vector2i(220, 220), "offset": Vector2(30, 0)},
-	"uppercut":       {"file": "uppercut.png",       "frames": 5, "fps": 18, "frame_size": Vector2i(160, 260), "offset": Vector2(20, -20)},
-	"spinning_punch": {"file": "spinning_punch.png", "frames": 5, "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(30, 0)},
+	# Combinações
+	"sweep":          {"file": "sweep.png",          "frames": 5,  "fps": 16, "frame_size": Vector2i(220, 220), "offset": Vector2(50, 0)},
+	"spinning_kick":  {"file": "spinning_kick.png",  "frames": 6,  "fps": 16, "frame_size": Vector2i(220, 220), "offset": Vector2(30, 0)},
+	"uppercut":       {"file": "uppercut.png",       "frames": 5,  "fps": 18, "frame_size": Vector2i(160, 260), "offset": Vector2(20, -20)},
+	"spinning_punch": {"file": "spinning_punch.png", "frames": 5,  "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(30, 0)},
 
-	# Reações / Queda (comporta hurtbox deitado 180 x 70)
-	"hitstun":        {"file": "hitstun.png",        "frames": 3, "fps": 12, "frame_size": Vector2i(150, 220), "offset": Vector2(-15, 0)},
-	"knockdown":      {"file": "knockdown.png",      "frames": 5, "fps": 10, "frame_size": Vector2i(220, 220), "offset": Vector2(0, 0)},
-	"ko":             {"file": "ko.png",             "frames": 6, "fps": 8,  "frame_size": Vector2i(220, 220), "offset": Vector2(0, 0)},
-
-	# Especiais
-	"holy_crush":     {"file": "holy_crush.png",     "frames": 7, "fps": 18, "frame_size": Vector2i(180, 270), "offset": Vector2(25, -25)},
-	"divine_shield":  {"file": "divine_shield.png",  "frames": 5, "fps": 14, "frame_size": Vector2i(140, 220), "offset": Vector2(0, 0)},
+	# Reações / Queda / Vitória
+	"hitstun":        {"file": "hitstun.png",        "frames": 3,  "fps": 12, "frame_size": Vector2i(150, 220), "offset": Vector2(-15, 0)},
+	"knockdown":      {"file": "knockdown.png",      "frames": 5,  "fps": 10, "frame_size": Vector2i(220, 220), "offset": Vector2(0, 0)},
+	"ko":             {"file": "ko.png",             "frames": 6,  "fps": 8,  "frame_size": Vector2i(220, 220), "offset": Vector2(0, 0)},
+	"victory":        {"file": "victory.png",        "frames": 24, "fps": 8,  "frame_size": Vector2i(220, 220), "offset": Vector2(0, 0)},
 }
-
-var _shield_active: bool = false
-var _shield_timer: float = 0.0
 
 
 func _ready() -> void:
 	max_health = 100.0
-	walk_speed = 210.0
-	run_speed = 340.0
-	jump_velocity = -560.0
-	jump_horizontal_speed = 230.0
+	walk_speed = 270.0
+	run_speed = 520.0
+	jump_velocity = -790.0
+	jump_horizontal_speed = 335.0
+	jump_gravity_scale = 2.0
+	fall_gravity_scale = 2.3
 
 	super._ready()
 	_carregar_animacoes()
 
 
-func _process(delta: float) -> void:
-	if _shield_active:
-		_shield_timer -= delta
-		if _shield_timer <= 0.0:
-			_shield_active = false
-			if hurtbox and current_state != State.KO and current_state != State.KNOCKDOWN:
-				hurtbox.set_invulnerable(false)
-
-
 func _registrar_comandos_personagem() -> void:
-	# Holy Crush: Baixo > Baixo-Frente > Frente + Triângulo
-	fighter_input.register_command({
-		"id": "holy_crush",
-		"actions": ["high_punch"],
-		"sequence": [
-			FighterInputScript.RelDir.DOWN,
-			FighterInputScript.RelDir.DOWN_FORWARD,
-			FighterInputScript.RelDir.FORWARD,
-		],
-		"air_state": FighterInputScript.AirState.GROUNDED,
-		"priority": 350,
-	})
-	# Divine Shield: Baixo > Baixo-Trás > Trás + L1
-	fighter_input.register_command({
-		"id": "divine_shield",
-		"actions": ["block"],
-		"sequence": [
-			FighterInputScript.RelDir.DOWN,
-			FighterInputScript.RelDir.DOWN_BACK,
-			FighterInputScript.RelDir.BACK,
-		],
-		"air_state": FighterInputScript.AirState.GROUNDED,
-		"priority": 350,
-	})
+	# Os 4 golpes especiais serão associados às sequências de comando posteriormente:
+	# special_1, special_2, special_3, special_4
+	pass
 
 
 func _registrar_ataques_personagem() -> void:
-	registrar_ataque("holy_crush", {
-		"startup":          0.10,
-		"active":           0.16,
-		"recovery":         0.30,
-		"hitbox_size":      Vector2(96.0, 155.0),
-		"hitbox_offset":    Vector2(66.0, -78.0),
-		"damage":           28.0,
-		"chip_damage":      6.0,
-		"knockback":        Vector2(220.0, -520.0),
-		"hitstun":          0.60,
-		"blockstun":        0.30,
-		"hit_height":       HitboxScript.HitHeight.MID,
-		"causes_knockdown": true,
-	})
-	registrar_ataque("divine_shield", {
-		"startup":          0.08,
-		"active":           0.00,
-		"recovery":         0.20,
-		"hitbox_size":      Vector2.ZERO,
-		"hitbox_offset":    Vector2.ZERO,
-		"damage":           0.0,
-		"chip_damage":      0.0,
-		"knockback":        Vector2.ZERO,
-		"hitstun":          0.0,
-		"blockstun":        0.0,
-		"hit_height":       HitboxScript.HitHeight.MID,
-		"causes_knockdown": false,
-	})
-
-
-func executar_ataque(attack_id: String) -> void:
-	super.executar_ataque(attack_id)
-	if attack_id == "divine_shield":
-		executar_especial_1()
+	# 4 slots de golpes especiais pré-definidos em branco para configuração futura
+	for special_id in SPECIAL_SLOTS:
+		registrar_ataque(special_id, {
+			"startup":          0.08,
+			"active":           0.10,
+			"recovery":         0.16,
+			"hitbox_size":      Vector2.ZERO,
+			"hitbox_offset":    Vector2.ZERO,
+			"damage":           0.0,
+			"chip_damage":      0.0,
+			"knockback":        Vector2.ZERO,
+			"hitstun":          0.0,
+			"blockstun":        0.0,
+			"hit_height":       HitboxScript.HitHeight.MID,
+			"causes_knockdown": false,
+		})
 
 
 func executar_especial_1() -> void:
-	_shield_active = true
-	_shield_timer = SHIELD_DURATION
-	if hurtbox:
-		hurtbox.set_invulnerable(true)
+	pass
+
+
+func executar_especial_2() -> void:
+	pass
+
+
+func executar_especial_3() -> void:
+	pass
+
+
+func executar_especial_4() -> void:
+	pass
 
 
 # --- SINCRONIZAÇÃO DE OFFSET E CARREGAMENTO DE ANIMAÇÕES ---
@@ -237,7 +191,6 @@ func _criar_placeholder_texture(num_frames: int, frame_size: Vector2i) -> ImageT
 		var border_color := Color(0.1, 0.1, 0.1)
 		var cell_rect := Rect2i(i * frame_w, 0, frame_w, frame_h)
 		img.fill_rect(cell_rect, base_color)
-		# Bordas leves com fill_rect (muito mais rápido que loop pixel a pixel)
 		img.fill_rect(Rect2i(i * frame_w, 0, frame_w, 1), border_color)
 		img.fill_rect(Rect2i(i * frame_w, frame_h - 1, frame_w, 1), border_color)
 		img.fill_rect(Rect2i(i * frame_w, 0, 1, frame_h), border_color)

@@ -33,6 +33,7 @@ enum State {
 	BLOCKSTUN,
 	KNOCKDOWN,
 	KO,
+	VICTORY,
 }
 
 # --- PROPRIEDADES CONFIGURÁVEIS ---
@@ -41,12 +42,14 @@ enum State {
 @export var opponent: Node2D = null ## Se vazio, busca automaticamente no grupo "lutadores"
 
 @export_group("Física e Movimento")
-@export var walk_speed: float = 220.0
-@export var run_speed: float = 360.0
-@export var jump_velocity: float = -550.0
-@export var jump_horizontal_speed: float = 240.0
+@export var walk_speed: float = 280.0
+@export var run_speed: float = 540.0
+@export var jump_velocity: float = -780.0
+@export var jump_horizontal_speed: float = 340.0
+@export var jump_gravity_scale: float = 2.0
+@export var fall_gravity_scale: float = 2.3
 @export var ground_friction: float = 1100.0
-@export var pushbox_min_distance: float = 88.0
+@export var pushbox_min_distance: float = 72.0
 @export var attack_fallback_duration: float = 0.25
 
 @export_group("Combate e Vida")
@@ -81,6 +84,9 @@ var _attack_elapsed: float = 0.0
 var _attack_hitbox_triggered: bool = false
 var _attack_hitbox_closed: bool = false
 var _attack_started_in_air: bool = false
+var _previous_state: State = State.IDLE
+var _previous_attack_was_crouch: bool = false
+var _shape_mode: String = "standing"
 var _current_attack_data: Dictionary = {}
 var _attack_catalog: Dictionary = {}
 
@@ -94,6 +100,8 @@ func _ready() -> void:
 		_base_sprite_offset = sprite.offset
 	if anim and not anim.animation_finished.is_connected(_on_animation_finished):
 		anim.animation_finished.connect(_on_animation_finished)
+	if shape and shape.shape:
+		shape.shape = shape.shape.duplicate()
 	if hurtbox:
 		hurtbox.fighter = self
 	if hitbox:
@@ -118,15 +126,18 @@ func _physics_process(delta: float) -> void:
 	# 1. Atualiza leitura filtrada do controle/teclado e buffer de comandos
 	fighter_input.update(delta, facing_direction)
 
-	# 2. Gravidade universal
+	# 2. Gravidade universal (subida e queda mais rápidas com gravidade escalonada)
 	var was_on_floor := is_on_floor()
 	if not was_on_floor:
-		velocity.y += gravity * delta
+		var g_scale := jump_gravity_scale if velocity.y < 0.0 else fall_gravity_scale
+		velocity.y += gravity * g_scale * delta
 
 	# 3. Execução da Máquina de Estados
 	match current_state:
 		State.KO:
 			_process_state_ko(delta)
+		State.VICTORY:
+			_process_state_victory(delta)
 		State.KNOCKDOWN:
 			_process_state_knockdown(delta)
 		State.HITSTUN, State.BLOCKSTUN:
@@ -136,6 +147,12 @@ func _physics_process(delta: float) -> void:
 		_:
 			_process_state_locomotion(delta)
 
+	# 3.5 Prepara shape de pouso se estiver caindo no ar perto do solo
+	if _shape_mode == "airborne" and velocity.y >= 0.0:
+		var landing_probe := 75.0 + maxf(2.0, velocity.y * delta)
+		if test_move(global_transform, Vector2(0.0, landing_probe)):
+			_set_collision_shape_profile("standing")
+
 	# 4. Física e separação de pushbox
 	move_and_slide()
 	_resolver_separacao_oponente()
@@ -143,7 +160,9 @@ func _physics_process(delta: float) -> void:
 	# Ao aterrissar fora de stun/KO, atualiza orientação e estado
 	if not was_on_floor and is_on_floor():
 		_air_move_dir = 0
-		if current_state in [State.JUMP, State.FALL]:
+		if current_state == State.ATTACK and bool(_current_attack_data.get("cancel_on_land", false)):
+			_finalizar_ataque()
+		elif current_state in [State.JUMP, State.FALL]:
 			atualizar_orientacao()
 			_atualizar_estado_locomocao_chao(fighter_input.get_horizontal_axis())
 
@@ -154,6 +173,7 @@ func _transition_to(new_state: State, force: bool = false) -> void:
 		return
 
 	var old_state := current_state
+	_previous_state = old_state
 	_exit_state(old_state)
 	current_state = new_state
 	_enter_state(new_state)
@@ -162,6 +182,7 @@ func _transition_to(new_state: State, force: bool = false) -> void:
 
 func _exit_state(state: State) -> void:
 	if state == State.ATTACK:
+		_previous_attack_was_crouch = (String(_current_attack_data.get("hurtbox_profile", "")) == "crouch")
 		if hitbox and hitbox.is_active:
 			hitbox.deactivate()
 		is_attacking = false
@@ -173,11 +194,32 @@ func _exit_state(state: State) -> void:
 		_current_attack_data.clear()
 		if not finished_id.is_empty():
 			attack_finished.emit(finished_id)
+	else:
+		_previous_attack_was_crouch = false
 
 
 func _enter_state(state: State) -> void:
 	is_blocking = (state == State.BLOCK or state == State.CROUCH_BLOCK)
 	is_crouching = (state == State.CROUCH or state == State.CROUCH_BLOCK)
+
+	match state:
+		State.CROUCH, State.CROUCH_BLOCK:
+			_set_collision_shape_profile("crouching")
+		State.JUMP, State.FALL:
+			_set_collision_shape_profile("airborne")
+		State.ATTACK:
+			var atk_profile: String = String(_current_attack_data.get("hurtbox_profile", "standing"))
+			if atk_profile == "crouch":
+				_set_collision_shape_profile("crouching")
+			elif atk_profile == "flying_attack" or not is_on_floor():
+				_set_collision_shape_profile("airborne")
+			else:
+				_set_collision_shape_profile("standing")
+		_:
+			if is_on_floor():
+				_set_collision_shape_profile("standing")
+			else:
+				_set_collision_shape_profile("airborne")
 
 	if hurtbox:
 		match state:
@@ -189,6 +231,9 @@ func _enter_state(state: State) -> void:
 				hurtbox.set_airborne()
 			State.KNOCKDOWN, State.KO:
 				hurtbox.set_knockdown()
+				hurtbox.set_invulnerable(true)
+			State.VICTORY:
+				hurtbox.set_standing()
 				hurtbox.set_invulnerable(true)
 			State.ATTACK:
 				hurtbox.set_invulnerable(false)
@@ -215,7 +260,15 @@ func _enter_state(state: State) -> void:
 		State.RUN:
 			tocar_primeira_animacao(["run", "walk_forward"])
 		State.CROUCH:
-			tocar_primeira_animacao(["crouch", "idle"])
+			var ja_estava_agachado := (
+				_previous_state == State.CROUCH_BLOCK
+				or (_previous_state == State.BLOCKSTUN and is_crouching)
+				or (_previous_state == State.ATTACK and _previous_attack_was_crouch)
+			)
+			if ja_estava_agachado:
+				tocar_no_ultimo_frame(["crouch", "idle"])
+			else:
+				tocar_primeira_animacao(["crouch", "idle"])
 		State.BLOCK:
 			tocar_primeira_animacao(["block", "idle"])
 		State.CROUCH_BLOCK:
@@ -241,6 +294,8 @@ func _enter_state(state: State) -> void:
 			tocar_primeira_animacao(["knockdown", "fall", "idle"])
 		State.KO:
 			tocar_primeira_animacao(["ko", "knockdown", "idle"])
+		State.VICTORY:
+			tocar_primeira_animacao(["victory", "idle"])
 
 
 func _process_state_locomotion(_delta: float) -> void:
@@ -363,6 +418,17 @@ func _process_state_knockdown(delta: float) -> void:
 func _process_state_ko(delta: float) -> void:
 	if is_on_floor():
 		velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
+
+
+func _process_state_victory(delta: float) -> void:
+	if is_on_floor():
+		velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
+
+
+func comemorar_vitoria() -> void:
+	if current_state == State.KO:
+		return
+	_transition_to(State.VICTORY, true)
 
 
 # --- COMBATE, DANO E BLOQUEIO ---
@@ -603,11 +669,11 @@ func _construir_catalogo_ataques_base() -> void:
 			"hitbox_offset": Vector2(76.0, -28.0),
 			"damage": 16.0,
 			"chip_damage": 3.0,
-			"knockback": Vector2(280.0, -120.0),
+			"knockback": Vector2(280.0, -220.0),
 			"hitstun": 0.34,
 			"blockstun": 0.22,
 			"hit_height": HitboxScript.HitHeight.MID,
-			"causes_knockdown": false,
+			"causes_knockdown": true,
 		},
 		"uppercut": {
 			"attack_id": "uppercut",
@@ -677,16 +743,16 @@ func _construir_catalogo_ataques_base() -> void:
 			"active": 1.20,
 			"recovery": 0.10,
 			"cancel_on_land": true,
-			"hitbox_size": Vector2(118.0, 52.0),
-			"hitbox_offset": Vector2(76.0, 12.0),
+			"hitbox_size": Vector2(59.0, 52.0),
+			"hitbox_offset": Vector2(105.5, 64.0),
 			"hurtbox_profile": "flying_attack",
 			"damage": 14.0,
 			"chip_damage": 3.0,
-			"knockback": Vector2(220.0, -140.0),
+			"knockback": Vector2(240.0, -220.0),
 			"hitstun": 0.32,
 			"blockstun": 0.18,
 			"hit_height": HitboxScript.HitHeight.HIGH,
-			"causes_knockdown": false,
+			"causes_knockdown": true,
 		},
 		"flying_punch": {
 			"attack_id": "flying_punch",
@@ -694,8 +760,8 @@ func _construir_catalogo_ataques_base() -> void:
 			"active": 1.20,
 			"recovery": 0.10,
 			"cancel_on_land": true,
-			"hitbox_size": Vector2(104.0, 44.0),
-			"hitbox_offset": Vector2(70.0, -18.0),
+			"hitbox_size": Vector2(52.0, 44.0),
+			"hitbox_offset": Vector2(96.0, -18.0),
 			"hurtbox_profile": "flying_attack",
 			"damage": 11.0,
 			"chip_damage": 2.0,
@@ -783,14 +849,59 @@ func _atualizar_sprite_transform() -> void:
 		sprite.offset = Vector2(_base_sprite_offset.x * float(facing_direction), _base_sprite_offset.y)
 
 
+func _set_collision_shape_profile(mode: String) -> void:
+	if _shape_mode == mode:
+		return
+	_shape_mode = mode
+	if shape == null:
+		return
+
+	var cap := shape.shape as CapsuleShape2D
+	if cap == null:
+		cap = CapsuleShape2D.new()
+		shape.shape = cap
+
+	match mode:
+		"crouching":
+			cap.radius = 36.0
+			cap.height = 90.0
+			shape.position = Vector2(0.0, 65.0)
+		"airborne":
+			cap.radius = 34.0
+			cap.height = 90.0
+			shape.position = Vector2(0.0, -10.0)
+		_:
+			cap.radius = 36.0
+			cap.height = 140.0
+			shape.position = Vector2(0.0, 40.0)
+
+
+func get_collision_vertical_bounds() -> Vector2:
+	if shape and shape.shape is CapsuleShape2D:
+		var cap := shape.shape as CapsuleShape2D
+		var center_y := global_position.y + shape.position.y
+		var half_h := cap.height * 0.5
+		return Vector2(center_y - half_h, center_y + half_h)
+	return Vector2(global_position.y - 70.0, global_position.y + 70.0)
+
+
 func _resolver_separacao_oponente() -> void:
 	if not is_instance_valid(opponent):
 		return
 	if current_state == State.KO:
 		return
-	var dy := absf(opponent.global_position.y - global_position.y)
-	if dy >= 180.0:
-		return
+	if opponent is LutadorBase:
+		if opponent.current_state == State.KO:
+			return
+		var my_y := get_collision_vertical_bounds()
+		var opp_y: Vector2 = opponent.get_collision_vertical_bounds()
+		# Só empurra horizontalmente se houver sobreposição vertical entre as collision shapes
+		if my_y.y <= opp_y.x or opp_y.y <= my_y.x:
+			return
+	else:
+		var dy := absf(opponent.global_position.y - global_position.y)
+		if dy >= 140.0:
+			return
 
 	var dx := global_position.x - opponent.global_position.x
 	var abs_dx := absf(dx)
@@ -827,6 +938,20 @@ func tocar_primeira_animacao(candidatas: Array[String]) -> void:
 			return
 
 
+func tocar_no_ultimo_frame(candidatas: Array[String]) -> void:
+	if anim == null:
+		return
+	for nome in candidatas:
+		if anim.has_animation(nome):
+			var animation: Animation = anim.get_animation(nome)
+			_ao_iniciar_animacao(nome)
+			anim.play(nome)
+			if animation:
+				anim.seek(animation.length, true)
+				anim.pause()
+			return
+
+
 func executar_ataque(attack_id: String) -> void:
 	is_attacking = true
 	current_attack_id = attack_id
@@ -857,6 +982,16 @@ func executar_ataque(attack_id: String) -> void:
 	_transition_to(State.ATTACK, true)
 	attack_started.emit(attack_id)
 
+	match attack_id:
+		"special_1":
+			executar_especial_1()
+		"special_2":
+			executar_especial_2()
+		"special_3":
+			executar_especial_3()
+		"special_4":
+			executar_especial_4()
+
 	if anim and anim.has_animation(attack_id):
 		_ao_iniciar_animacao(attack_id)
 		anim.play(attack_id)
@@ -872,13 +1007,26 @@ func _on_animation_finished(anim_name: StringName) -> void:
 func _finalizar_ataque() -> void:
 	if current_state != State.ATTACK:
 		return
-	atualizar_orientacao()
+	is_attacking = false
 	if is_on_floor():
+		atualizar_orientacao()
 		_atualizar_estado_locomocao_chao(fighter_input.get_horizontal_axis())
 	else:
 		_transition_to(State.JUMP if velocity.y < 0.0 else State.FALL)
 
 
-# --- MÉTODOS VIRTUAIS (Para serem sobrescritos pelos lutadores herdados) ---
+# --- MÉTODOS VIRTUAIS (4 golpes especiais por lutador) ---
 func executar_especial_1() -> void:
+	pass
+
+
+func executar_especial_2() -> void:
+	pass
+
+
+func executar_especial_3() -> void:
+	pass
+
+
+func executar_especial_4() -> void:
 	pass

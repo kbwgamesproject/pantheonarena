@@ -7,8 +7,8 @@ extends Area2D
 signal hit_received(hit_data: Dictionary)
 
 @export var fighter: Node = null
-@export var standing_size: Vector2 = Vector2(120.0, 220.0)
-@export var standing_offset: Vector2 = Vector2.ZERO
+@export var standing_size: Vector2 = Vector2(100.0, 210.0)
+@export var standing_offset: Vector2 = Vector2(0.0, 5.0)
 @export var crouch_size: Vector2 = Vector2(120.0, 136.0)
 @export var crouch_offset: Vector2 = Vector2(0.0, 42.0) ## Mantém a base nos pés (y = +110)
 @export var air_size: Vector2 = Vector2(110.0, 180.0)

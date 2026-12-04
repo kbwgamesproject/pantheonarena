@@ -77,9 +77,9 @@ func deactivate() -> void:
 	is_active = false
 	current_hit_data.clear()
 	_hit_targets.clear()
-	monitoring = false
+	set_deferred("monitoring", false)
 	if shape_node:
-		shape_node.disabled = true
+		shape_node.set_deferred("disabled", true)
 
 
 func _apply_offset() -> void:

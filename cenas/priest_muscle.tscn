@@ -6,12 +6,12 @@
 
 [sub_resource type="CapsuleShape2D" id="Capsule_pm"]
 resource_local_to_scene = true
-radius = 44.0
-height = 220.0
+radius = 36.0
+height = 140.0
 
 [sub_resource type="RectangleShape2D" id="Rect_hurtbox_pm"]
 resource_local_to_scene = true
-size = Vector2(120, 220)
+size = Vector2(100, 210)
 
 [sub_resource type="RectangleShape2D" id="Rect_hitbox_pm"]
 resource_local_to_scene = true
@@ -26,6 +26,7 @@ script = ExtResource("1_script")
 hframes = 6
 
 [node name="Shape" type="CollisionShape2D" parent="."]
+position = Vector2(0, 40)
 shape = SubResource("Capsule_pm")
 
 [node name="Anim" type="AnimationPlayer" parent="."]
