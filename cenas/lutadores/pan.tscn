@@ -1,0 +1,57 @@
+﻿[gd_scene format=3]
+
+[ext_resource type="Script" path="res://cenas/lutadores/Pan.gd" id="1_script"]
+[ext_resource type="Script" path="res://scripts/Hurtbox.gd" id="3_hurtbox"]
+[ext_resource type="Script" path="res://scripts/Hitbox.gd" id="4_hitbox"]
+
+[sub_resource type="CapsuleShape2D" id="Capsule_f"]
+resource_local_to_scene = true
+radius = 36.0
+height = 140.0
+
+[sub_resource type="RectangleShape2D" id="Rect_hurtbox_f"]
+resource_local_to_scene = true
+size = Vector2(100, 210)
+
+[sub_resource type="RectangleShape2D" id="Rect_hitbox_f"]
+resource_local_to_scene = true
+size = Vector2(70, 40)
+
+[node name="Pan" type="CharacterBody2D"]
+collision_layer = 2
+collision_mask = 1
+script = ExtResource("1_script")
+
+[node name="Sprite" type="Sprite2D" parent="."]
+hframes = 6
+
+[node name="Shape" type="CollisionShape2D" parent="."]
+position = Vector2(0, 40)
+shape = SubResource("Capsule_f")
+
+[node name="Anim" type="AnimationPlayer" parent="."]
+
+[node name="Sound" type="AudioStreamPlayer2D" parent="."]
+
+[node name="Hurtbox" type="Area2D" parent="."]
+collision_layer = 4
+collision_mask = 0
+monitoring = false
+script = ExtResource("3_hurtbox")
+
+[node name="HurtboxShape" type="CollisionShape2D" parent="Hurtbox"]
+shape = SubResource("Rect_hurtbox_f")
+debug_color = Color(0.2, 0.7, 1, 0.35)
+
+[node name="Hitbox" type="Area2D" parent="."]
+collision_layer = 0
+collision_mask = 4
+monitoring = false
+monitorable = false
+script = ExtResource("4_hitbox")
+
+[node name="HitboxShape" type="CollisionShape2D" parent="Hitbox"]
+position = Vector2(60, 0)
+shape = SubResource("Rect_hitbox_f")
+disabled = true
+debug_color = Color(1, 0.2, 0.2, 0.45)

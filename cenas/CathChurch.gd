@@ -6,6 +6,9 @@ extends Node2D
 ## limites de palco/tela, chão/paredes e integração com o HUD de combate.
 
 const BACKGROUND_PATH := "res://sprites/arenas/cath_church_bg.png"
+const TITLE_SCENE := "res://cenas/title_screen.tscn"
+const SELECAO_SCENE := "res://cenas/selecao_lutador.tscn"
+const CREDITOS_SCENE := "res://cenas/creditos.tscn"
 const HudCombateScript := preload("res://cenas/HudCombate.gd")
 
 @export_group("Dimensões da Arena")
@@ -31,12 +34,15 @@ var match_over: bool = false
 var _banner_timer: float = 0.0
 var _prev_p1_x: float = 0.0
 var _prev_p2_x: float = 0.0
+var _p1_won_match: bool = false
+var _post_match_timer: float = -1.0
 
 
 func _ready() -> void:
 	# Executa após os lutadores no mesmo frame físico para travar limites sem jitter visual
 	process_physics_priority = 100
 	_carregar_background()
+	_instanciar_lutadores_selecionados()
 	_configurar_camera()
 	_iniciar_round()
 	if is_instance_valid(player1):
@@ -58,8 +64,17 @@ func _physics_process(delta: float) -> void:
 		if time_remaining <= 0.0:
 			_encerrar_por_tempo()
 	else:
+		if _post_match_timer > 0.0:
+			_post_match_timer -= delta
+			if _post_match_timer <= 0.0:
+				_avancar_pos_luta()
+				return
+
 		if Input.is_action_just_pressed("p1_start") or Input.is_action_just_pressed("p2_start"):
-			get_tree().reload_current_scene()
+			_avancar_pos_luta()
+			return
+		if Input.is_action_just_pressed("p1_select") or Input.is_action_just_pressed("p2_select"):
+			_voltar_menu_pos_luta()
 			return
 
 	_atualizar_camera_e_limites(delta)
@@ -95,10 +110,60 @@ func _configurar_camera() -> void:
 	_atualizar_camera_e_limites(1.0)
 
 
+func _instanciar_lutadores_selecionados() -> void:
+	var gs := get_node_or_null("/root/GameState")
+	if gs == null or not gs.match_started_from_menu:
+		return
+
+	var p1_info: Dictionary = gs.get_fighter_info(gs.p1_fighter_id)
+	var p2_info: Dictionary = gs.get_fighter_info(gs.p2_fighter_id)
+
+	var p1_pos := player1.position if is_instance_valid(player1) else Vector2(600, 320)
+	var p2_pos := player2.position if is_instance_valid(player2) else Vector2(1000, 320)
+
+	if is_instance_valid(player1):
+		player1.queue_free()
+	if is_instance_valid(player2):
+		player2.queue_free()
+
+	var p1_scene := load(p1_info["scene"]) as PackedScene
+	var p2_scene := load(p2_info["scene"]) as PackedScene
+
+	player1 = p1_scene.instantiate() as LutadorBase
+	player1.name = "Player1"
+	player1.position = p1_pos
+	player1.player_id = 1
+	player1.is_cpu = false
+	add_child(player1)
+
+	player2 = p2_scene.instantiate() as LutadorBase
+	player2.name = "Player2"
+	player2.position = p2_pos
+	player2.player_id = 2
+	player2.is_cpu = (gs.current_mode == gs.GameMode.ARCADE)
+	add_child(player2)
+
+
 func _iniciar_round() -> void:
 	match_over = false
+	_p1_won_match = false
+	_post_match_timer = -1.0
 	time_remaining = round_duration
 	_banner_timer = fight_banner_duration
+
+	var p1_label := "PLAYER 1"
+	var p2_label := "PLAYER 2"
+	var start_banner := "FIGHT!"
+
+	var gs := get_node_or_null("/root/GameState")
+	if gs != null and gs.match_started_from_menu:
+		p1_label = gs.get_fighter_info(gs.p1_fighter_id)["name"]
+		p2_label = gs.get_fighter_info(gs.p2_fighter_id)["name"]
+		if gs.current_mode == gs.GameMode.ARCADE:
+			if gs.is_arcade_boss_stage():
+				start_banner = "FINAL BOSS: PAN!\nFIGHT!"
+			else:
+				start_banner = "STAGE %d - VS %s\nFIGHT!" % [gs.arcade_stage_index + 1, p2_label]
 
 	if is_instance_valid(player1) and is_instance_valid(player2):
 		player1.player_id = 1
@@ -112,9 +177,9 @@ func _iniciar_round() -> void:
 			player2.defeated.connect(_on_fighter_defeated)
 
 	if hud:
-		hud.configurar_lutadores(player1, player2, "PLAYER 1", "PLAYER 2")
+		hud.configurar_lutadores(player1, player2, p1_label, p2_label)
 		hud.atualizar_timer(time_remaining)
-		hud.mostrar_banner("FIGHT!")
+		hud.mostrar_banner(start_banner)
 
 
 func _atualizar_camera_e_limites(delta: float) -> void:
@@ -181,9 +246,18 @@ func _on_fighter_defeated(loser: LutadorBase) -> void:
 		return
 	match_over = true
 	var winner: LutadorBase = player2 if loser == player1 else player1
+	_p1_won_match = (winner == player1)
 	if is_instance_valid(winner):
 		winner.comemorar_vitoria()
+
 	var winner_text := "PLAYER 2 WINS!" if loser == player1 else "PLAYER 1 WINS!"
+	var gs := get_node_or_null("/root/GameState")
+	if gs != null and gs.match_started_from_menu:
+		var win_id: String = gs.p1_fighter_id if _p1_won_match else gs.p2_fighter_id
+		winner_text = "%s WINS!" % gs.get_fighter_info(win_id)["name"]
+		if gs.current_mode == gs.GameMode.ARCADE and _p1_won_match:
+			_post_match_timer = 3.2
+
 	if hud:
 		hud.mostrar_banner("K.O.!\n" + winner_text + "\n(Press START)")
 
@@ -197,11 +271,39 @@ func _encerrar_por_tempo() -> void:
 
 	var result_text := "DRAW!"
 	if p1_pct > p2_pct:
+		_p1_won_match = true
 		result_text = "PLAYER 1 WINS!"
 		player1.comemorar_vitoria()
 	elif p2_pct > p1_pct:
+		_p1_won_match = false
 		result_text = "PLAYER 2 WINS!"
 		player2.comemorar_vitoria()
 
+	var gs := get_node_or_null("/root/GameState")
+	if gs != null and gs.match_started_from_menu and gs.current_mode == gs.GameMode.ARCADE and _p1_won_match:
+		_post_match_timer = 3.2
+
 	if hud:
 		hud.mostrar_banner("TIME OVER!\n" + result_text + "\n(Press START)")
+
+
+func _avancar_pos_luta() -> void:
+	_post_match_timer = -1.0
+	var gs := get_node_or_null("/root/GameState")
+	if gs != null and gs.match_started_from_menu and gs.current_mode == gs.GameMode.ARCADE:
+		if _p1_won_match:
+			if gs.advance_arcade():
+				get_tree().reload_current_scene()
+			else:
+				get_tree().change_scene_to_file(CREDITOS_SCENE)
+			return
+	get_tree().reload_current_scene()
+
+
+func _voltar_menu_pos_luta() -> void:
+	var gs := get_node_or_null("/root/GameState")
+	if gs != null and gs.match_started_from_menu:
+		if gs.current_mode == gs.GameMode.VS_MODE:
+			get_tree().change_scene_to_file(SELECAO_SCENE)
+			return
+	get_tree().change_scene_to_file(TITLE_SCENE)

@@ -1,0 +1,80 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://cenas/TitleScreen.gd" id="1_title"]
+
+[node name="TitleScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_title")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.06, 0.05, 0.11, 1)
+
+[node name="MainBox" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 40.0
+offset_top = 36.0
+offset_right = -40.0
+offset_bottom = -36.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 26
+alignment = 1
+
+[node name="TitleImage" type="TextureRect" parent="MainBox"]
+visible = false
+custom_minimum_size = Vector2(540, 180)
+layout_mode = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="TitleFallback" type="Label" parent="MainBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.78, 0.28, 1)
+theme_override_font_sizes/font_size = 52
+text = "PANTHEON ARENA"
+horizontal_alignment = 1
+
+[node name="PressStartLabel" type="Label" parent="MainBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 22
+text = "PRESS START BUTTON"
+horizontal_alignment = 1
+
+[node name="MenuBox" type="VBoxContainer" parent="MainBox"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="OptArcade" type="Label" parent="MainBox/MenuBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 26
+text = "ARCADE"
+horizontal_alignment = 1
+
+[node name="OptVsMode" type="Label" parent="MainBox/MenuBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 26
+text = "VS MODE"
+horizontal_alignment = 1
+
+[node name="OptOptions" type="Label" parent="MainBox/MenuBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 26
+text = "OPTIONS"
+horizontal_alignment = 1

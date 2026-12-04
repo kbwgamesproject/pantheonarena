@@ -39,6 +39,7 @@ enum State {
 # --- PROPRIEDADES CONFIGURÁVEIS ---
 @export_group("Identificação e Oponente")
 @export var player_id: int = 1 ## 1 para P1, 2 para P2
+@export var is_cpu: bool = false ## Quando true, ignora controle humano e usa _process_cpu_input()
 @export var opponent: Node2D = null ## Se vazio, busca automaticamente no grupo "lutadores"
 
 @export_group("Física e Movimento")
@@ -123,8 +124,9 @@ func _physics_process(delta: float) -> void:
 	if fighter_input == null:
 		return
 
-	# 1. Atualiza leitura filtrada do controle/teclado e buffer de comandos
-	fighter_input.update(delta, facing_direction)
+	# 1. Atualiza leitura filtrada do controle/teclado (apenas se humano)
+	if not is_cpu:
+		fighter_input.update(delta, facing_direction)
 
 	# 2. Gravidade universal (subida e queda mais rápidas com gravidade escalonada)
 	var was_on_floor := is_on_floor()
@@ -298,8 +300,17 @@ func _enter_state(state: State) -> void:
 			tocar_primeira_animacao(["victory", "idle"])
 
 
-func _process_state_locomotion(_delta: float) -> void:
+func _process_state_locomotion(delta: float) -> void:
 	atualizar_orientacao()
+
+	if is_cpu:
+		_process_cpu_input(delta)
+		if is_on_floor():
+			velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
+			_transition_to(State.IDLE)
+		else:
+			_transition_to(State.JUMP if velocity.y < 0.0 else State.FALL)
+		return
 
 	var h_dir := fighter_input.get_horizontal_axis()
 	var v_dir := fighter_input.get_vertical_axis()
@@ -1015,7 +1026,12 @@ func _finalizar_ataque() -> void:
 		_transition_to(State.JUMP if velocity.y < 0.0 else State.FALL)
 
 
-# --- MÉTODOS VIRTUAIS (4 golpes especiais por lutador) ---
+# --- MÉTODOS VIRTUAIS (4 golpes especiais + IA da CPU) ---
+func _process_cpu_input(_delta: float) -> void:
+	# IA dos lutadores controlados pela CPU será implementada posteriormente
+	pass
+
+
 func executar_especial_1() -> void:
 	pass
 
