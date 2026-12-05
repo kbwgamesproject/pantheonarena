@@ -15,14 +15,14 @@ enum MenuOption {
 
 const OPTION_LABELS: Array[String] = ["ARCADE", "VS MODE", "OPTIONS"]
 
-@onready var title_image: TextureRect = $MainBox/TitleImage
-@onready var title_fallback: Label = $MainBox/TitleFallback
-@onready var press_start_label: Label = $MainBox/PressStartLabel
-@onready var menu_box: VBoxContainer = $MainBox/MenuBox
+@onready var title_image: TextureRect = $TitleImage
+@onready var title_fallback: Label = $TitleFallback
+@onready var press_start_label: Label = $LowerArea/PressStartLabel
+@onready var menu_box: VBoxContainer = $LowerArea/MenuBox
 @onready var option_nodes: Array[Label] = [
-	$MainBox/MenuBox/OptArcade,
-	$MainBox/MenuBox/OptVsMode,
-	$MainBox/MenuBox/OptOptions,
+	$LowerArea/MenuBox/OptArcade,
+	$LowerArea/MenuBox/OptVsMode,
+	$LowerArea/MenuBox/OptOptions,
 ]
 
 var awaiting_start: bool = true

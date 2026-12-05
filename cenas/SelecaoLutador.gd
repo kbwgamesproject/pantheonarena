@@ -4,14 +4,19 @@ extends Control
 ## Possui contador regressivo visível de 60 segundos; ao zerar, confirma os lutadores sob os cursores.
 
 const ARENA_SCENE := "res://cenas/cath_church.tscn"
+const LOCKED_PORTRAIT_PATH := "res://sprites/portraits/pan_locked.png"
 const GRID_COLUMNS := 8
 const SELECTION_DURATION := 60.0
+const CARD_SIZE := Vector2(68, 96)
+const IDLE_FRAMES := 6
+const IDLE_FPS := 8.0
 
-@onready var mode_label: Label = $TopBar/ModeLabel
-@onready var timer_label: Label = $TopBar/TimerLabel
+@onready var timer_label: Label = $TimerLabel
 @onready var cards_grid: GridContainer = $CenterGrid/CardsGrid
-@onready var p1_preview_label: Label = $BottomBar/P1Box/P1Preview
-@onready var p2_preview_label: Label = $BottomBar/P2Box/P2Preview
+@onready var p1_idle_sprite: Sprite2D = $P1IdleSprite
+@onready var p2_idle_sprite: Sprite2D = $P2IdleSprite
+@onready var p1_preview_label: Label = $P1Preview
+@onready var p2_preview_label: Label = $P2Preview
 
 var p1_index: int = 0
 var p2_index: int = 1
@@ -21,12 +26,17 @@ var time_left: float = SELECTION_DURATION
 
 var _cards: Array[PanelContainer] = []
 var _launched: bool = false
+var _p1_idle_timer: float = 0.0
+var _p2_idle_timer: float = 0.0
+var _p1_loaded_id: String = ""
+var _p2_loaded_id: String = ""
 
 
 func _ready() -> void:
 	var is_vs := (GameState.current_mode == GameState.GameMode.VS_MODE)
-	mode_label.text = "VS MODE - SELECT FIGHTERS" if is_vs else "ARCADE MODE - SELECT FIGHTER"
 	p2_confirmed = not is_vs
+	p2_idle_sprite.visible = is_vs
+	p2_preview_label.visible = is_vs
 	time_left = SELECTION_DURATION
 
 	_construir_cards()
@@ -34,6 +44,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_atualizar_animacao_idle(delta)
+
 	if _launched:
 		return
 
@@ -48,6 +60,22 @@ func _process(delta: float) -> void:
 		_processar_cursor_jogador(1)
 	if GameState.current_mode == GameState.GameMode.VS_MODE and not p2_confirmed:
 		_processar_cursor_jogador(2)
+
+
+func _atualizar_animacao_idle(delta: float) -> void:
+	var frame_duration := 1.0 / IDLE_FPS
+
+	if p1_idle_sprite.visible:
+		_p1_idle_timer += delta
+		if _p1_idle_timer >= frame_duration:
+			_p1_idle_timer -= frame_duration
+			p1_idle_sprite.frame = posmod(p1_idle_sprite.frame + 1, IDLE_FRAMES)
+
+	if p2_idle_sprite.visible:
+		_p2_idle_timer += delta
+		if _p2_idle_timer >= frame_duration:
+			_p2_idle_timer -= frame_duration
+			p2_idle_sprite.frame = posmod(p2_idle_sprite.frame + 1, IDLE_FRAMES)
 
 
 func _processar_cursor_jogador(pid: int) -> void:
@@ -134,23 +162,24 @@ func _construir_cards() -> void:
 		var unlocked := GameState.is_fighter_selectable(fid)
 
 		var card := PanelContainer.new()
-		card.custom_minimum_size = Vector2(88, 108)
+		card.custom_minimum_size = CARD_SIZE
+		card.clip_contents = true
 
-		var vbox := VBoxContainer.new()
-		vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-		card.add_child(vbox)
+		var portrait_path: String = entry["portrait"] if unlocked else LOCKED_PORTRAIT_PATH
+		var tex := _carregar_textura(portrait_path)
 
-		var portrait_path: String = entry["portrait"]
-		if unlocked and ResourceLoader.exists(portrait_path):
+		if tex != null:
 			var tex_rect := TextureRect.new()
-			tex_rect.custom_minimum_size = Vector2(76, 72)
+			tex_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tex_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			tex_rect.texture = load(portrait_path) as Texture2D
-			vbox.add_child(tex_rect)
+			tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+			tex_rect.texture = tex
+			card.add_child(tex_rect)
 		else:
 			var badge := ColorRect.new()
-			badge.custom_minimum_size = Vector2(76, 72)
+			badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			badge.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			badge.color = entry["tint"] if unlocked else Color(0.12, 0.12, 0.15, 1.0)
 			var q_lbl := Label.new()
 			q_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -163,16 +192,52 @@ func _construir_cards() -> void:
 				q_lbl.text = "PM" if fid == "priest_muscle" else ("PAN" if fid == "pan" else fid.replace("lutador", "L"))
 				q_lbl.add_theme_font_size_override("font_size", 22)
 			badge.add_child(q_lbl)
-			vbox.add_child(badge)
-
-		var name_lbl := Label.new()
-		name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		name_lbl.add_theme_font_size_override("font_size", 11)
-		name_lbl.text = entry["name"] if unlocked else "???"
-		vbox.add_child(name_lbl)
+			card.add_child(badge)
 
 		cards_grid.add_child(card)
 		_cards.append(card)
+
+
+func _carregar_textura(res_path: String) -> Texture2D:
+	if ResourceLoader.exists(res_path):
+		return load(res_path) as Texture2D
+	if FileAccess.file_exists(res_path):
+		var img := Image.load_from_file(ProjectSettings.globalize_path(res_path))
+		if img != null:
+			return ImageTexture.create_from_image(img)
+	return null
+
+
+func _atualizar_idle_preview(pid: int, fighter_id: String, unlocked: bool) -> void:
+	var sprite := p1_idle_sprite if pid == 1 else p2_idle_sprite
+	if pid == 2 and GameState.current_mode != GameState.GameMode.VS_MODE:
+		sprite.visible = false
+		return
+
+	if not unlocked:
+		sprite.visible = false
+		return
+
+	var loaded_id := _p1_loaded_id if pid == 1 else _p2_loaded_id
+	if loaded_id != fighter_id:
+		var idle_path := "res://sprites/%s/idle.png" % fighter_id
+		var tex := _carregar_textura(idle_path)
+		if tex != null:
+			sprite.texture = tex
+			sprite.hframes = IDLE_FRAMES
+			sprite.vframes = 1
+			sprite.frame = 0
+			if pid == 1:
+				_p1_idle_timer = 0.0
+				_p1_loaded_id = fighter_id
+			else:
+				_p2_idle_timer = 0.0
+				_p2_loaded_id = fighter_id
+		else:
+			sprite.visible = false
+			return
+
+	sprite.visible = true
 
 
 func _atualizar_visual() -> void:
@@ -180,16 +245,19 @@ func _atualizar_visual() -> void:
 	for i in range(_cards.size()):
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color(0.10, 0.10, 0.16, 0.95)
-		style.set_border_width_all(3)
+		style.set_content_margin_all(3)
 
 		var on_p1 := (i == p1_index)
 		var on_p2 := is_vs and (i == p2_index)
 		if on_p1 and on_p2:
 			style.border_color = Color(1.0, 0.85, 0.2, 1.0)
+			style.set_border_width_all(3)
 		elif on_p1:
 			style.border_color = Color(0.2, 0.9, 0.35, 1.0)
+			style.set_border_width_all(3)
 		elif on_p2:
 			style.border_color = Color(0.95, 0.25, 0.25, 1.0)
+			style.set_border_width_all(3)
 		else:
 			style.border_color = Color(0.32, 0.32, 0.42, 1.0)
 			style.set_border_width_all(1)
@@ -197,12 +265,19 @@ func _atualizar_visual() -> void:
 		_cards[i].add_theme_stylebox_override("panel", style)
 
 	var p1_entry: Dictionary = GameState.ROSTER[p1_index]
-	var p1_name: String = p1_entry["name"] if GameState.is_fighter_selectable(p1_entry["id"]) else "??? (LOCKED)"
+	var p1_id: String = p1_entry["id"]
+	var p1_unlocked := GameState.is_fighter_selectable(p1_id)
+	var p1_name: String = p1_entry["name"] if p1_unlocked else "??? (LOCKED)"
 	p1_preview_label.text = "P1: %s [%s]" % [p1_name, "READY!" if p1_confirmed else "SELECTING"]
+	_atualizar_idle_preview(1, p1_id, p1_unlocked)
 
+	p2_preview_label.visible = is_vs
 	if is_vs:
 		var p2_entry: Dictionary = GameState.ROSTER[p2_index]
-		var p2_name: String = p2_entry["name"] if GameState.is_fighter_selectable(p2_entry["id"]) else "??? (LOCKED)"
+		var p2_id: String = p2_entry["id"]
+		var p2_unlocked := GameState.is_fighter_selectable(p2_id)
+		var p2_name: String = p2_entry["name"] if p2_unlocked else "??? (LOCKED)"
 		p2_preview_label.text = "P2: %s [%s]" % [p2_name, "READY!" if p2_confirmed else "SELECTING"]
+		_atualizar_idle_preview(2, p2_id, p2_unlocked)
 	else:
-		p2_preview_label.text = "CPU LADDER: 15 OPPONENTS + PAN"
+		p2_idle_sprite.visible = false
