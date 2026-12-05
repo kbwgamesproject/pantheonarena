@@ -6,9 +6,12 @@ extends CanvasLayer
 
 @onready var p1_name_label: Label = $Root/TopBar/P1Panel/P1Name
 @onready var p1_health_bar: ProgressBar = $Root/TopBar/P1Panel/P1HealthBar
+@onready var p1_rounds_label: Label = $Root/TopBar/P1Panel/P1Rounds
 @onready var p2_name_label: Label = $Root/TopBar/P2Panel/P2Name
 @onready var p2_health_bar: ProgressBar = $Root/TopBar/P2Panel/P2HealthBar
+@onready var p2_rounds_label: Label = $Root/TopBar/P2Panel/P2Rounds
 @onready var timer_label: Label = $Root/TopBar/TimerPanel/TimerLabel
+@onready var round_label: Label = $Root/TopBar/TimerPanel/RoundLabel
 @onready var center_banner: Label = $Root/CenterBanner
 
 
@@ -45,6 +48,22 @@ func atualizar_vida(player_id: int, current: float, maximum: float) -> void:
 func atualizar_timer(seconds_left: float) -> void:
 	if timer_label:
 		timer_label.text = "%02d" % maxi(0, ceili(seconds_left))
+
+
+func atualizar_rounds(round_num: int, p1_wins: int, p2_wins: int, rounds_to_win: int = 2) -> void:
+	if round_label:
+		round_label.text = "ROUND %d" % round_num
+	if p1_rounds_label:
+		p1_rounds_label.text = _formatar_bolinhas(p1_wins, rounds_to_win)
+	if p2_rounds_label:
+		p2_rounds_label.text = _formatar_bolinhas(p2_wins, rounds_to_win)
+
+
+func _formatar_bolinhas(wins: int, total: int) -> String:
+	var parts: Array[String] = []
+	for i in range(total):
+		parts.append("●" if i < wins else "○")
+	return " ".join(parts)
 
 
 func mostrar_banner(texto: String) -> void:

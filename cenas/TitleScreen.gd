@@ -3,6 +3,7 @@ extends Control
 ## Tela de Título de Pantheon Arena:
 ## Exibe o logo do título e "PRESS START BUTTON" piscando; após Start, exibe ARCADE, VS MODE e OPTIONS.
 
+const TITLE_BG_PATH := "res://sprites/ui/title_bg.png"
 const TITLE_IMAGE_PATH := "res://sprites/ui/title_logo.png"
 const SELECAO_SCENE := "res://cenas/selecao_lutador.tscn"
 const OPTIONS_SCENE := "res://cenas/options_screen.tscn"
@@ -15,6 +16,7 @@ enum MenuOption {
 
 const OPTION_LABELS: Array[String] = ["ARCADE", "VS MODE", "OPTIONS"]
 
+@onready var background_image: TextureRect = $BackgroundImage
 @onready var title_image: TextureRect = $TitleImage
 @onready var title_fallback: Label = $TitleFallback
 @onready var press_start_label: Label = $LowerArea/PressStartLabel
@@ -31,6 +33,13 @@ var _blink_timer: float = 0.0
 
 
 func _ready() -> void:
+	if ResourceLoader.exists(TITLE_BG_PATH):
+		background_image.texture = load(TITLE_BG_PATH) as Texture2D
+	elif FileAccess.file_exists(TITLE_BG_PATH):
+		var bg_img := Image.load_from_file(ProjectSettings.globalize_path(TITLE_BG_PATH))
+		if bg_img != null:
+			background_image.texture = ImageTexture.create_from_image(bg_img)
+
 	if ResourceLoader.exists(TITLE_IMAGE_PATH):
 		var tex := load(TITLE_IMAGE_PATH) as Texture2D
 		if tex != null:
@@ -46,6 +55,11 @@ func _ready() -> void:
 	menu_box.visible = false
 	_atualizar_selecao_visual()
 
+	var gs := get_node_or_null("/root/GameState")
+	if gs != null and gs.skip_title_press_start:
+		gs.skip_title_press_start = false
+		_abrir_menu()
+
 
 func _process(delta: float) -> void:
 	if awaiting_start:
@@ -54,7 +68,7 @@ func _process(delta: float) -> void:
 			_blink_timer = 0.0
 			press_start_label.visible = not press_start_label.visible
 
-		if _pressed_confirm() or Input.is_action_just_pressed("p1_start") or Input.is_action_just_pressed("p2_start"):
+		if GameState.is_advance_just_pressed(0):
 			_abrir_menu()
 		return
 
@@ -64,18 +78,8 @@ func _process(delta: float) -> void:
 	elif Input.is_action_just_pressed("p1_down") or Input.is_action_just_pressed("p2_down") or Input.is_action_just_pressed("ui_down"):
 		selected_index = posmod(selected_index + 1, OPTION_LABELS.size())
 		_atualizar_selecao_visual()
-	elif _pressed_confirm() or Input.is_action_just_pressed("p1_start") or Input.is_action_just_pressed("p2_start"):
+	elif GameState.is_advance_just_pressed(0):
 		_confirmar_opcao()
-
-
-func _pressed_confirm() -> bool:
-	return (
-		Input.is_action_just_pressed("ui_accept")
-		or Input.is_action_just_pressed("p1_low_kick")
-		or Input.is_action_just_pressed("p1_high_punch")
-		or Input.is_action_just_pressed("p2_low_kick")
-		or Input.is_action_just_pressed("p2_high_punch")
-	)
 
 
 func _abrir_menu() -> void:

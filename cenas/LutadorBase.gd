@@ -442,6 +442,31 @@ func comemorar_vitoria() -> void:
 	_transition_to(State.VICTORY, true)
 
 
+func resetar_para_round(spawn_pos: Vector2, p_facing: int) -> void:
+	global_position = spawn_pos
+	velocity = Vector2.ZERO
+	_air_move_dir = 0
+	current_health = max_health
+	health_changed.emit(current_health, max_health)
+	is_attacking = false
+	is_crouching = false
+	is_blocking = false
+	current_attack_id = ""
+	_state_timer = 0.0
+	_attack_elapsed = 0.0
+	_attack_hitbox_triggered = false
+	_attack_hitbox_closed = false
+	_attack_started_in_air = false
+	_current_attack_data.clear()
+	if hitbox and hitbox.is_active:
+		hitbox.deactivate()
+	if hurtbox:
+		hurtbox.set_invulnerable(false)
+		hurtbox.set_standing()
+	_aplicar_orientacao(p_facing)
+	_transition_to(State.IDLE, true)
+
+
 # --- COMBATE, DANO E BLOQUEIO ---
 func receber_golpe(hit_data: Dictionary) -> void:
 	if current_state == State.KO:

@@ -20,6 +20,16 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0.05, 0.05, 0.09, 1)
 
+[node name="BackgroundImage" type="TextureRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+expand_mode = 1
+stretch_mode = 6
+
 [node name="CenterGrid" type="CenterContainer" parent="."]
 layout_mode = 1
 anchors_preset = 10
@@ -33,6 +43,44 @@ layout_mode = 2
 theme_override_constants/h_separation = 8
 theme_override_constants/v_separation = 8
 columns = 8
+
+[node name="ArenaSelectBox" type="VBoxContainer" parent="."]
+visible = false
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 120.0
+offset_top = 12.0
+offset_right = -120.0
+offset_bottom = 216.0
+grow_horizontal = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="SelectArenaTitle" type="Label" parent="ArenaSelectBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.82, 0.3, 1)
+theme_override_font_sizes/font_size = 24
+text = "SELECT ARENA"
+horizontal_alignment = 1
+
+[node name="ArenaSampleFrame" type="PanelContainer" parent="ArenaSelectBox"]
+custom_minimum_size = Vector2(280, 134)
+layout_mode = 2
+size_flags_horizontal = 4
+
+[node name="ArenaSample" type="TextureRect" parent="ArenaSelectBox/ArenaSampleFrame"]
+custom_minimum_size = Vector2(272, 126)
+layout_mode = 2
+expand_mode = 1
+stretch_mode = 6
+
+[node name="ArenaNameLabel" type="Label" parent="ArenaSelectBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 18
+text = "< PRIEST MUSCLE ARENA >"
+horizontal_alignment = 1
 
 [node name="TimerLabel" type="Label" parent="."]
 layout_mode = 1

@@ -3,7 +3,9 @@ extends Control
 ## Tela de Seleção de Lutadores (16 cards: 15 lutadores + Boss "pan" com "?" enquanto bloqueado).
 ## Possui contador regressivo visível de 60 segundos; ao zerar, confirma os lutadores sob os cursores.
 
-const ARENA_SCENE := "res://cenas/cath_church.tscn"
+const ARENA_SCENE := "res://cenas/vs_screen.tscn"
+const TITLE_SCENE := "res://cenas/title_screen.tscn"
+const SELECAO_BG_PATH := "res://sprites/ui/selecao_bg.png"
 const LOCKED_PORTRAIT_PATH := "res://sprites/portraits/pan_locked.png"
 const GRID_COLUMNS := 8
 const SELECTION_DURATION := 60.0
@@ -11,20 +13,33 @@ const CARD_SIZE := Vector2(68, 96)
 const IDLE_FRAMES := 6
 const IDLE_FPS := 8.0
 
+@onready var background_image: TextureRect = $BackgroundImage
+@onready var center_grid: CenterContainer = $CenterGrid
 @onready var timer_label: Label = $TimerLabel
 @onready var cards_grid: GridContainer = $CenterGrid/CardsGrid
+@onready var arena_select_box: VBoxContainer = $ArenaSelectBox
+@onready var arena_sample: TextureRect = $ArenaSelectBox/ArenaSampleFrame/ArenaSample
+@onready var arena_name_label: Label = $ArenaSelectBox/ArenaNameLabel
 @onready var p1_idle_sprite: Sprite2D = $P1IdleSprite
 @onready var p2_idle_sprite: Sprite2D = $P2IdleSprite
 @onready var p1_preview_label: Label = $P1Preview
 @onready var p2_preview_label: Label = $P2Preview
 
+enum Phase {
+	SELECT_FIGHTERS,
+	SELECT_ARENA,
+}
+
+var current_phase: Phase = Phase.SELECT_FIGHTERS
 var p1_index: int = 0
 var p2_index: int = 1
+var arena_index: int = 0
 var p1_confirmed: bool = false
 var p2_confirmed: bool = false
 var time_left: float = SELECTION_DURATION
 
 var _cards: Array[PanelContainer] = []
+var _selectable_arenas: Array[Dictionary] = []
 var _launched: bool = false
 var _p1_idle_timer: float = 0.0
 var _p2_idle_timer: float = 0.0
@@ -33,11 +48,16 @@ var _p2_loaded_id: String = ""
 
 
 func _ready() -> void:
+	background_image.texture = _carregar_textura(SELECAO_BG_PATH)
 	var is_vs := (GameState.current_mode == GameState.GameMode.VS_MODE)
+	current_phase = Phase.SELECT_FIGHTERS
 	p2_confirmed = not is_vs
 	p2_idle_sprite.visible = is_vs
 	p2_preview_label.visible = is_vs
+	center_grid.visible = true
+	arena_select_box.visible = false
 	time_left = SELECTION_DURATION
+	_selectable_arenas = GameState.get_selectable_arenas()
 
 	_construir_cards()
 	_atualizar_visual()
@@ -56,9 +76,15 @@ func _process(delta: float) -> void:
 		_confirmar_por_tempo()
 		return
 
-	if not p1_confirmed:
+	if current_phase == Phase.SELECT_ARENA:
+		_processar_selecao_arena()
+		return
+
+	if GameState.current_mode == GameState.GameMode.ARCADE:
+		if not p1_confirmed:
+			_processar_cursor_jogador(1)
+	else:
 		_processar_cursor_jogador(1)
-	if GameState.current_mode == GameState.GameMode.VS_MODE and not p2_confirmed:
 		_processar_cursor_jogador(2)
 
 
@@ -79,6 +105,16 @@ func _atualizar_animacao_idle(delta: float) -> void:
 
 
 func _processar_cursor_jogador(pid: int) -> void:
+	var is_confirmed := p1_confirmed if pid == 1 else p2_confirmed
+	if is_confirmed:
+		if GameState.is_back_just_pressed(pid):
+			if pid == 1:
+				p1_confirmed = false
+			else:
+				p2_confirmed = false
+			_atualizar_visual()
+		return
+
 	var prefix := "p%d_" % pid
 	var idx := p1_index if pid == 1 else p2_index
 	var moved := false
@@ -103,13 +139,11 @@ func _processar_cursor_jogador(pid: int) -> void:
 			p2_index = idx
 		_atualizar_visual()
 
-	var confirm := (
-		Input.is_action_just_pressed(prefix + "start")
-		or Input.is_action_just_pressed(prefix + "low_kick")
-		or Input.is_action_just_pressed(prefix + "high_punch")
-		or (pid == 1 and Input.is_action_just_pressed("ui_accept"))
-	)
-	if confirm:
+	if GameState.is_back_just_pressed(pid):
+		_voltar_para_title()
+		return
+
+	if GameState.is_advance_just_pressed(pid):
 		var chosen_id: String = GameState.ROSTER[idx]["id"]
 		if GameState.is_fighter_selectable(chosen_id):
 			if pid == 1:
@@ -120,7 +154,19 @@ func _processar_cursor_jogador(pid: int) -> void:
 			_verificar_inicio_partida()
 
 
+func _voltar_para_title() -> void:
+	if _launched:
+		return
+	_launched = true
+	GameState.skip_title_press_start = true
+	get_tree().change_scene_to_file(TITLE_SCENE)
+
+
 func _confirmar_por_tempo() -> void:
+	if current_phase == Phase.SELECT_ARENA:
+		_iniciar_partida_com_arena()
+		return
+
 	if not p1_confirmed:
 		var p1_id: String = GameState.ROSTER[p1_index]["id"]
 		if not GameState.is_fighter_selectable(p1_id):
@@ -134,21 +180,96 @@ func _confirmar_por_tempo() -> void:
 		p2_confirmed = true
 
 	_atualizar_visual()
-	_verificar_inicio_partida()
+	if GameState.current_mode == GameState.GameMode.VS_MODE:
+		_iniciar_partida_com_arena()
+	else:
+		_verificar_inicio_partida()
 
 
 func _verificar_inicio_partida() -> void:
 	if _launched:
 		return
 	if p1_confirmed and p2_confirmed:
-		_launched = true
-		var p1_id: String = GameState.ROSTER[p1_index]["id"]
 		if GameState.current_mode == GameState.GameMode.ARCADE:
+			_launched = true
+			var p1_id: String = GameState.ROSTER[p1_index]["id"]
 			GameState.start_arcade(p1_id)
+			get_tree().change_scene_to_file(ARENA_SCENE)
 		else:
-			var p2_id: String = GameState.ROSTER[p2_index]["id"]
-			GameState.start_vs_mode(p1_id, p2_id)
-		get_tree().change_scene_to_file(ARENA_SCENE)
+			_entrar_selecao_arena()
+
+
+func _entrar_selecao_arena() -> void:
+	current_phase = Phase.SELECT_ARENA
+	center_grid.visible = false
+	arena_select_box.visible = true
+	arena_index = 0
+	time_left = SELECTION_DURATION
+	_atualizar_visual_arena()
+
+
+func _processar_selecao_arena() -> void:
+	if _selectable_arenas.is_empty():
+		return
+
+	if GameState.is_back_just_pressed(0):
+		_voltar_selecao_lutadores()
+		return
+
+	var moved := false
+	if Input.is_action_just_pressed("p1_right") or Input.is_action_just_pressed("p2_right"):
+		arena_index = posmod(arena_index + 1, _selectable_arenas.size())
+		moved = true
+	elif Input.is_action_just_pressed("p1_left") or Input.is_action_just_pressed("p2_left"):
+		arena_index = posmod(arena_index - 1, _selectable_arenas.size())
+		moved = true
+
+	if moved:
+		_atualizar_visual_arena()
+
+	if GameState.is_advance_just_pressed(0):
+		_iniciar_partida_com_arena()
+
+
+func _voltar_selecao_lutadores() -> void:
+	current_phase = Phase.SELECT_FIGHTERS
+	p1_confirmed = false
+	p2_confirmed = false
+	arena_select_box.visible = false
+	center_grid.visible = true
+	time_left = SELECTION_DURATION
+	_atualizar_visual()
+
+
+func _atualizar_visual_arena() -> void:
+	if _selectable_arenas.is_empty():
+		return
+	var arena_info: Dictionary = _selectable_arenas[arena_index]
+	arena_name_label.text = "< %s >" % arena_info["name"]
+
+	var full_tex := _carregar_textura(arena_info["bg"])
+	if full_tex != null:
+		var w := float(full_tex.get_width())
+		var h := float(full_tex.get_height())
+		var crop_w := minf(w, 854.0)
+		var crop_x := (w - crop_w) * 0.5
+		var atlas := AtlasTexture.new()
+		atlas.atlas = full_tex
+		atlas.region = Rect2(crop_x, 0.0, crop_w, h)
+		arena_sample.texture = atlas
+	else:
+		arena_sample.texture = null
+
+
+func _iniciar_partida_com_arena() -> void:
+	if _launched:
+		return
+	_launched = true
+	var p1_id: String = GameState.ROSTER[p1_index]["id"]
+	var p2_id: String = GameState.ROSTER[p2_index]["id"]
+	var arena_id: String = _selectable_arenas[arena_index]["id"] if not _selectable_arenas.is_empty() else "priest_muscle_arena"
+	GameState.start_vs_mode(p1_id, p2_id, arena_id)
+	get_tree().change_scene_to_file(ARENA_SCENE)
 
 
 func _construir_cards() -> void:

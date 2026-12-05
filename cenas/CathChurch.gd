@@ -5,11 +5,16 @@ extends Node2D
 ## Possui largura maior que o viewport (854 x 480 px), câmera dinâmica entre os lutadores,
 ## limites de palco/tela, chão/paredes e integração com o HUD de combate.
 
-const BACKGROUND_PATH := "res://sprites/arenas/cath_church_bg.png"
+const BACKGROUND_PATH := "res://sprites/arenas/priest_muscle_arena.png"
 const TITLE_SCENE := "res://cenas/title_screen.tscn"
 const SELECAO_SCENE := "res://cenas/selecao_lutador.tscn"
+const VS_SCREEN_SCENE := "res://cenas/vs_screen.tscn"
+const VICTORY_SCREEN_SCENE := "res://cenas/victory_screen.tscn"
 const CREDITOS_SCENE := "res://cenas/creditos.tscn"
 const HudCombateScript := preload("res://cenas/HudCombate.gd")
+const ROUNDS_TO_WIN := 2
+const P1_SPAWN := Vector2(600.0, 320.0)
+const P2_SPAWN := Vector2(1000.0, 320.0)
 
 @export_group("Dimensões da Arena")
 @export var arena_width: float = 1600.0
@@ -30,11 +35,16 @@ const HudCombateScript := preload("res://cenas/HudCombate.gd")
 @onready var hud: HudCombateScript = $HudCombate
 
 var time_remaining: float = 99.0
+var current_round: int = 1
+var p1_round_wins: int = 0
+var p2_round_wins: int = 0
+var round_over: bool = false
 var match_over: bool = false
 var _banner_timer: float = 0.0
 var _prev_p1_x: float = 0.0
 var _prev_p2_x: float = 0.0
 var _p1_won_match: bool = false
+var _round_transition_timer: float = -1.0
 var _post_match_timer: float = -1.0
 
 
@@ -52,17 +62,23 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if _banner_timer > 0.0 and not match_over:
+	if _banner_timer > 0.0 and not round_over and not match_over:
 		_banner_timer -= delta
 		if _banner_timer <= 0.0 and hud:
 			hud.esconder_banner()
 
-	if not match_over:
+	if not round_over and not match_over:
 		time_remaining = maxf(0.0, time_remaining - delta)
 		if hud:
 			hud.atualizar_timer(time_remaining)
 		if time_remaining <= 0.0:
 			_encerrar_por_tempo()
+	elif round_over and not match_over:
+		if _round_transition_timer > 0.0:
+			_round_transition_timer -= delta
+			if _round_transition_timer <= 0.0:
+				_iniciar_proximo_round()
+				return
 	else:
 		if _post_match_timer > 0.0:
 			_post_match_timer -= delta
@@ -84,15 +100,26 @@ func _carregar_background() -> void:
 	if background_sprite == null:
 		return
 
-	if ResourceLoader.exists(BACKGROUND_PATH):
-		var tex := load(BACKGROUND_PATH) as Texture2D
-		if tex != null:
-			background_sprite.texture = tex
-			background_sprite.centered = false
-			background_sprite.position = Vector2.ZERO
-			if placeholder_backdrop:
-				placeholder_backdrop.visible = false
-			return
+	var bg_path := BACKGROUND_PATH
+	var gs := get_node_or_null("/root/GameState")
+	if gs != null and gs.match_started_from_menu:
+		bg_path = String(gs.get_arena_info(gs.selected_arena_id).get("bg", BACKGROUND_PATH))
+
+	var tex: Texture2D = null
+	if ResourceLoader.exists(bg_path):
+		tex = load(bg_path) as Texture2D
+	elif FileAccess.file_exists(bg_path):
+		var img := Image.load_from_file(ProjectSettings.globalize_path(bg_path))
+		if img != null:
+			tex = ImageTexture.create_from_image(img)
+
+	if tex != null:
+		background_sprite.texture = tex
+		background_sprite.centered = false
+		background_sprite.position = Vector2.ZERO
+		if placeholder_backdrop:
+			placeholder_backdrop.visible = false
+		return
 
 	# Sem imagem ainda: exibe o fundo placeholder com marcações de perspectiva/piso
 	if placeholder_backdrop:
@@ -145,25 +172,27 @@ func _instanciar_lutadores_selecionados() -> void:
 
 
 func _iniciar_round() -> void:
+	round_over = false
 	match_over = false
 	_p1_won_match = false
+	_round_transition_timer = -1.0
 	_post_match_timer = -1.0
 	time_remaining = round_duration
 	_banner_timer = fight_banner_duration
 
 	var p1_label := "PLAYER 1"
 	var p2_label := "PLAYER 2"
-	var start_banner := "FIGHT!"
+	var start_banner := "ROUND %d\nFIGHT!" % current_round
 
 	var gs := get_node_or_null("/root/GameState")
 	if gs != null and gs.match_started_from_menu:
 		p1_label = gs.get_fighter_info(gs.p1_fighter_id)["name"]
 		p2_label = gs.get_fighter_info(gs.p2_fighter_id)["name"]
-		if gs.current_mode == gs.GameMode.ARCADE:
+		if gs.current_mode == gs.GameMode.ARCADE and current_round == 1:
 			if gs.is_arcade_boss_stage():
-				start_banner = "FINAL BOSS: PAN!\nFIGHT!"
+				start_banner = "FINAL BOSS: PAN!\nROUND 1\nFIGHT!"
 			else:
-				start_banner = "STAGE %d - VS %s\nFIGHT!" % [gs.arcade_stage_index + 1, p2_label]
+				start_banner = "STAGE %d - VS %s\nROUND 1\nFIGHT!" % [gs.arcade_stage_index + 1, p2_label]
 
 	if is_instance_valid(player1) and is_instance_valid(player2):
 		player1.player_id = 1
@@ -179,7 +208,21 @@ func _iniciar_round() -> void:
 	if hud:
 		hud.configurar_lutadores(player1, player2, p1_label, p2_label)
 		hud.atualizar_timer(time_remaining)
+		hud.atualizar_rounds(current_round, p1_round_wins, p2_round_wins, ROUNDS_TO_WIN)
 		hud.mostrar_banner(start_banner)
+
+
+func _iniciar_proximo_round() -> void:
+	current_round += 1
+	if is_instance_valid(player1):
+		player1.resetar_para_round(P1_SPAWN, 1)
+		_prev_p1_x = P1_SPAWN.x
+	if is_instance_valid(player2):
+		player2.resetar_para_round(P2_SPAWN, -1)
+		_prev_p2_x = P2_SPAWN.x
+	if arena_camera:
+		arena_camera.global_position = Vector2(arena_width * 0.5, arena_height * 0.5)
+	_iniciar_round()
 
 
 func _atualizar_camera_e_limites(delta: float) -> void:
@@ -242,68 +285,77 @@ func _atualizar_camera_e_limites(delta: float) -> void:
 
 
 func _on_fighter_defeated(loser: LutadorBase) -> void:
-	if match_over:
-		return
-	match_over = true
-	var winner: LutadorBase = player2 if loser == player1 else player1
-	_p1_won_match = (winner == player1)
-	if is_instance_valid(winner):
-		winner.comemorar_vitoria()
-
-	var winner_text := "PLAYER 2 WINS!" if loser == player1 else "PLAYER 1 WINS!"
-	var gs := get_node_or_null("/root/GameState")
-	if gs != null and gs.match_started_from_menu:
-		var win_id: String = gs.p1_fighter_id if _p1_won_match else gs.p2_fighter_id
-		winner_text = "%s WINS!" % gs.get_fighter_info(win_id)["name"]
-		if gs.current_mode == gs.GameMode.ARCADE and _p1_won_match:
-			_post_match_timer = 3.2
-
-	if hud:
-		hud.mostrar_banner("K.O.!\n" + winner_text + "\n(Press START)")
+	var round_winner_id := 2 if loser == player1 else 1
+	_finalizar_round(round_winner_id, "K.O.!")
 
 
 func _encerrar_por_tempo() -> void:
-	if match_over:
-		return
-	match_over = true
 	var p1_pct := player1.current_health / maxf(1.0, player1.max_health)
 	var p2_pct := player2.current_health / maxf(1.0, player2.max_health)
 
-	var result_text := "DRAW!"
 	if p1_pct > p2_pct:
-		_p1_won_match = true
-		result_text = "PLAYER 1 WINS!"
-		player1.comemorar_vitoria()
+		_finalizar_round(1, "TIME OVER!")
 	elif p2_pct > p1_pct:
-		_p1_won_match = false
-		result_text = "PLAYER 2 WINS!"
-		player2.comemorar_vitoria()
+		_finalizar_round(2, "TIME OVER!")
+	else:
+		# Empate não conta vitória de round para nenhum dos lutadores
+		_finalizar_round(0, "TIME OVER!")
+
+
+func _finalizar_round(round_winner_id: int, motivo: String) -> void:
+	if round_over or match_over:
+		return
+	round_over = true
 
 	var gs := get_node_or_null("/root/GameState")
-	if gs != null and gs.match_started_from_menu and gs.current_mode == gs.GameMode.ARCADE and _p1_won_match:
-		_post_match_timer = 3.2
+	var p1_name := "PLAYER 1"
+	var p2_name := "PLAYER 2"
+	if gs != null and gs.match_started_from_menu:
+		p1_name = gs.get_fighter_info(gs.p1_fighter_id)["name"]
+		p2_name = gs.get_fighter_info(gs.p2_fighter_id)["name"]
+
+	var round_msg := "DRAW! - NO POINT"
+	if round_winner_id == 1:
+		p1_round_wins += 1
+		if is_instance_valid(player1):
+			player1.comemorar_vitoria()
+		round_msg = "%s WINS ROUND!" % p1_name
+	elif round_winner_id == 2:
+		p2_round_wins += 1
+		if is_instance_valid(player2):
+			player2.comemorar_vitoria()
+		round_msg = "%s WINS ROUND!" % p2_name
 
 	if hud:
-		hud.mostrar_banner("TIME OVER!\n" + result_text + "\n(Press START)")
+		hud.atualizar_rounds(current_round, p1_round_wins, p2_round_wins, ROUNDS_TO_WIN)
+
+	if p1_round_wins >= ROUNDS_TO_WIN or p2_round_wins >= ROUNDS_TO_WIN:
+		match_over = true
+		_p1_won_match = (p1_round_wins >= ROUNDS_TO_WIN)
+		var win_name := p1_name if _p1_won_match else p2_name
+		if gs != null and gs.match_started_from_menu:
+			gs.last_winner_player_id = 1 if _p1_won_match else 2
+			gs.last_winner_fighter_id = gs.p1_fighter_id if _p1_won_match else gs.p2_fighter_id
+			_post_match_timer = 3.2
+		if hud:
+			hud.mostrar_banner("%s\n%s WINS!" % [motivo, win_name])
+	else:
+		_round_transition_timer = 1.8
+		if hud:
+			hud.mostrar_banner("%s\n%s" % [motivo, round_msg])
 
 
 func _avancar_pos_luta() -> void:
 	_post_match_timer = -1.0
 	var gs := get_node_or_null("/root/GameState")
-	if gs != null and gs.match_started_from_menu and gs.current_mode == gs.GameMode.ARCADE:
-		if _p1_won_match:
-			if gs.advance_arcade():
-				get_tree().reload_current_scene()
-			else:
-				get_tree().change_scene_to_file(CREDITOS_SCENE)
-			return
+	if gs != null and gs.match_started_from_menu:
+		get_tree().change_scene_to_file(VICTORY_SCREEN_SCENE)
+		return
 	get_tree().reload_current_scene()
 
 
 func _voltar_menu_pos_luta() -> void:
 	var gs := get_node_or_null("/root/GameState")
-	if gs != null and gs.match_started_from_menu:
-		if gs.current_mode == gs.GameMode.VS_MODE:
-			get_tree().change_scene_to_file(SELECAO_SCENE)
-			return
+	if gs != null and gs.match_started_from_menu and gs.current_mode == gs.GameMode.VS_MODE:
+		gs.skip_title_press_start = true
 	get_tree().change_scene_to_file(TITLE_SCENE)

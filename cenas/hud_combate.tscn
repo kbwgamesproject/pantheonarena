@@ -42,9 +42,16 @@ value = 100.0
 fill_mode = 1
 show_percentage = false
 
-[node name="TimerPanel" type="CenterContainer" parent="Root/TopBar"]
-custom_minimum_size = Vector2(72, 0)
+[node name="P1Rounds" type="Label" parent="Root/TopBar/P1Panel"]
 layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.85, 0.3, 1)
+theme_override_font_sizes/font_size = 14
+text = "○ ○"
+
+[node name="TimerPanel" type="VBoxContainer" parent="Root/TopBar"]
+custom_minimum_size = Vector2(76, 0)
+layout_mode = 2
+alignment = 1
 
 [node name="TimerLabel" type="Label" parent="Root/TopBar/TimerPanel"]
 layout_mode = 2
@@ -52,6 +59,13 @@ theme_override_font_sizes/font_size = 28
 text = "99"
 horizontal_alignment = 1
 vertical_alignment = 1
+
+[node name="RoundLabel" type="Label" parent="Root/TopBar/TimerPanel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.85, 0.85, 0.92, 1)
+theme_override_font_sizes/font_size = 12
+text = "ROUND 1"
+horizontal_alignment = 1
 
 [node name="P2Panel" type="VBoxContainer" parent="Root/TopBar"]
 layout_mode = 2
@@ -68,6 +82,13 @@ custom_minimum_size = Vector2(0, 22)
 layout_mode = 2
 value = 100.0
 show_percentage = false
+
+[node name="P2Rounds" type="Label" parent="Root/TopBar/P2Panel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.85, 0.3, 1)
+theme_override_font_sizes/font_size = 14
+text = "○ ○"
+horizontal_alignment = 2
 
 [node name="CenterBanner" type="Label" parent="Root"]
 visible = false

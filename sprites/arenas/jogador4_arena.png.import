@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cpiyowlpxjtko"
-path="res://.godot/imported/cath_church_bg.png-996d9b0d43e7f43c4361ed933a7397da.ctex"
+uid="uid://26un5nrcwphr"
+path="res://.godot/imported/jogador4_arena.png-ec5f127cbdfcb2c57a20057c07bbc7e3.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://sprites/arenas/cath_church_bg.png"
-dest_files=["res://.godot/imported/cath_church_bg.png-996d9b0d43e7f43c4361ed933a7397da.ctex"]
+source_file="res://sprites/arenas/jogador4_arena.png"
+dest_files=["res://.godot/imported/jogador4_arena.png-ec5f127cbdfcb2c57a20057c07bbc7e3.ctex"]
 
 [params]
 

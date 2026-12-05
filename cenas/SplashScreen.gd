@@ -40,7 +40,7 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if not _can_skip or _transitioning:
 		return
-	if Input.is_action_just_pressed("p1_start") or Input.is_action_just_pressed("p2_start") or Input.is_action_just_pressed("ui_accept"):
+	if GameState.is_advance_just_pressed(0):
 		_transitioning = true
 		var skip_tween := create_tween()
 		skip_tween.tween_property(logo_container, "modulate:a", 0.0, 0.35)

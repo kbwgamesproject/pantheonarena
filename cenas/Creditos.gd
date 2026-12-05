@@ -28,11 +28,7 @@ func _process(delta: float) -> void:
 		_voltar_title()
 		return
 
-	if _elapsed >= 2.0 and (
-		Input.is_action_just_pressed("p1_start")
-		or Input.is_action_just_pressed("p2_start")
-		or Input.is_action_just_pressed("ui_accept")
-	):
+	if _elapsed >= 2.0 and GameState.is_advance_just_pressed(0):
 		_voltar_title()
 
 
