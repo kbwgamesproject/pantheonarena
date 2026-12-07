@@ -65,22 +65,15 @@ text = "SELECT ARENA"
 horizontal_alignment = 1
 
 [node name="ArenaSampleFrame" type="PanelContainer" parent="ArenaSelectBox"]
-custom_minimum_size = Vector2(280, 134)
+custom_minimum_size = Vector2(353, 168)
 layout_mode = 2
 size_flags_horizontal = 4
 
 [node name="ArenaSample" type="TextureRect" parent="ArenaSelectBox/ArenaSampleFrame"]
-custom_minimum_size = Vector2(272, 126)
+custom_minimum_size = Vector2(345, 160)
 layout_mode = 2
 expand_mode = 1
 stretch_mode = 6
-
-[node name="ArenaNameLabel" type="Label" parent="ArenaSelectBox"]
-layout_mode = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 18
-text = "< PRIEST MUSCLE ARENA >"
-horizontal_alignment = 1
 
 [node name="TimerLabel" type="Label" parent="."]
 layout_mode = 1

@@ -5,13 +5,16 @@ extends Control
 ## Centro/baixo: imagem grande do lutador vencedor comemorando + tempo para áudio do locutor.
 ## Após min_wait_duration, qualquer jogador avança com Start ou Bola.
 
+const VICTORY_BG_PATH := "res://sprites/ui/victory_bg.png"
 const TITLE_SCENE := "res://cenas/title_screen.tscn"
 const VS_SCREEN_SCENE := "res://cenas/vs_screen.tscn"
-const ARENA_SCENE := "res://cenas/cath_church.tscn"
+const DEFEAT_SCREEN_SCENE := "res://cenas/defeat_screen.tscn"
+const GAME_OVER_SCENE := "res://cenas/game_over_screen.tscn"
 const CREDITOS_SCENE := "res://cenas/creditos.tscn"
 
 @export var min_wait_duration: float = 2.6
 
+@onready var background_image: TextureRect = $BackgroundImage
 @onready var winner_label: Label = $WinnerLabel
 @onready var winner_portrait: TextureRect = $WinnerPortrait
 @onready var prompt_label: Label = $PromptLabel
@@ -23,6 +26,7 @@ var _transitioned: bool = false
 
 
 func _ready() -> void:
+	background_image.texture = _carregar_textura(VICTORY_BG_PATH)
 	prompt_label.visible = false
 	var gs := get_node_or_null("/root/GameState")
 	var winner_id := "priest_muscle"
@@ -65,9 +69,9 @@ func _atualizar_prompt() -> void:
 	var gs := get_node_or_null("/root/GameState")
 	if gs != null and gs.current_mode == gs.GameMode.ARCADE and gs.last_winner_player_id == 2:
 		prompt_label.text = "START / BOLA: Tentar Novamente   |   SELECT / X: Menu"
+		prompt_label.visible = true
 	else:
-		prompt_label.text = "Pressione START ou BOLA para continuar"
-	prompt_label.visible = true
+		prompt_label.visible = false
 
 
 func _tocar_audio_vitoria(winner_pid: int) -> void:
@@ -99,7 +103,10 @@ func _avancar() -> void:
 				else:
 					get_tree().change_scene_to_file(CREDITOS_SCENE)
 			else:
-				get_tree().change_scene_to_file(ARENA_SCENE)
+				if gs.arcade_continues > 0:
+					get_tree().change_scene_to_file(DEFEAT_SCREEN_SCENE)
+				else:
+					get_tree().change_scene_to_file(GAME_OVER_SCENE)
 			return
 	get_tree().change_scene_to_file(TITLE_SCENE)
 

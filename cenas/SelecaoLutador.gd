@@ -19,7 +19,6 @@ const IDLE_FPS := 8.0
 @onready var cards_grid: GridContainer = $CenterGrid/CardsGrid
 @onready var arena_select_box: VBoxContainer = $ArenaSelectBox
 @onready var arena_sample: TextureRect = $ArenaSelectBox/ArenaSampleFrame/ArenaSample
-@onready var arena_name_label: Label = $ArenaSelectBox/ArenaNameLabel
 @onready var p1_idle_sprite: Sprite2D = $P1IdleSprite
 @onready var p2_idle_sprite: Sprite2D = $P2IdleSprite
 @onready var p1_preview_label: Label = $P1Preview
@@ -205,6 +204,8 @@ func _entrar_selecao_arena() -> void:
 	arena_select_box.visible = true
 	arena_index = 0
 	time_left = SELECTION_DURATION
+	p1_preview_label.text = "READY!"
+	p2_preview_label.text = "READY!"
 	_atualizar_visual_arena()
 
 
@@ -245,7 +246,6 @@ func _atualizar_visual_arena() -> void:
 	if _selectable_arenas.is_empty():
 		return
 	var arena_info: Dictionary = _selectable_arenas[arena_index]
-	arena_name_label.text = "< %s >" % arena_info["name"]
 
 	var full_tex := _carregar_textura(arena_info["bg"])
 	if full_tex != null:
@@ -389,7 +389,7 @@ func _atualizar_visual() -> void:
 	var p1_id: String = p1_entry["id"]
 	var p1_unlocked := GameState.is_fighter_selectable(p1_id)
 	var p1_name: String = p1_entry["name"] if p1_unlocked else "??? (LOCKED)"
-	p1_preview_label.text = "P1: %s [%s]" % [p1_name, "READY!" if p1_confirmed else "SELECTING"]
+	p1_preview_label.text = p1_name
 	_atualizar_idle_preview(1, p1_id, p1_unlocked)
 
 	p2_preview_label.visible = is_vs
@@ -398,7 +398,7 @@ func _atualizar_visual() -> void:
 		var p2_id: String = p2_entry["id"]
 		var p2_unlocked := GameState.is_fighter_selectable(p2_id)
 		var p2_name: String = p2_entry["name"] if p2_unlocked else "??? (LOCKED)"
-		p2_preview_label.text = "P2: %s [%s]" % [p2_name, "READY!" if p2_confirmed else "SELECTING"]
+		p2_preview_label.text = p2_name
 		_atualizar_idle_preview(2, p2_id, p2_unlocked)
 	else:
 		p2_idle_sprite.visible = false

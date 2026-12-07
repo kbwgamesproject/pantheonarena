@@ -10,6 +10,7 @@ enum GameMode {
 
 const SAVE_PATH := "user://pantheon_save.cfg"
 const BOSS_ID := "pan"
+const MAX_ARCADE_CONTINUES := 3
 
 const ROSTER: Array[Dictionary] = [
 	{"id": "priest_muscle", "name": "PRIEST MUSCLE", "scene": "res://cenas/priest_muscle.tscn", "portrait": "res://sprites/portraits/priest_muscle.png", "is_boss": false, "tint": Color(1.0, 1.0, 1.0)},
@@ -61,6 +62,7 @@ var boss_unlocked: bool = false
 
 var arcade_ladder: Array[String] = []
 var arcade_stage_index: int = 0
+var arcade_continues: int = MAX_ARCADE_CONTINUES
 
 
 func _ready() -> void:
@@ -98,6 +100,10 @@ func get_vs_portrait_path(fighter_id: String) -> String:
 
 func get_victory_portrait_path(fighter_id: String) -> String:
 	return "res://sprites/victory/%s_victory.png" % fighter_id
+
+
+func get_defeat_portrait_path(fighter_id: String) -> String:
+	return "res://sprites/defeat/%s_defeat.png" % fighter_id
 
 
 ## Padrão PlayStation nos menus: Avançar = Start ou Bola (high_kick)
@@ -156,9 +162,10 @@ func start_arcade(chosen_p1_id: String) -> void:
 	current_mode = GameMode.ARCADE
 	match_started_from_menu = true
 	p1_fighter_id = chosen_p1_id if is_fighter_selectable(chosen_p1_id) else "priest_muscle"
+	arcade_continues = MAX_ARCADE_CONTINUES
 	arcade_ladder.clear()
 
-	# Todos os oponentes não-boss em sequência, seguidos pelo Boss ("pan")
+	# Todos os oponentes não-boss em sequência aleatória, seguidos pelo Boss ("pan")
 	for entry in ROSTER:
 		var fid: String = entry["id"]
 		if bool(entry.get("is_boss", false)):
@@ -166,12 +173,20 @@ func start_arcade(chosen_p1_id: String) -> void:
 		if fid == p1_fighter_id:
 			continue
 		arcade_ladder.append(fid)
+	arcade_ladder.shuffle()
 	arcade_ladder.append(BOSS_ID)
 
 	arcade_stage_index = 0
 	p2_fighter_id = arcade_ladder[0]
 	# No Arcade, o jogador enfrenta o adversário na arena do próprio adversário
 	selected_arena_id = get_arena_for_fighter(p2_fighter_id)
+
+
+func use_arcade_continue() -> bool:
+	if arcade_continues <= 0:
+		return false
+	arcade_continues -= 1
+	return true
 
 
 func start_vs_mode(chosen_p1_id: String, chosen_p2_id: String, chosen_arena_id: String = "priest_muscle_arena") -> void:

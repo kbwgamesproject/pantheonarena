@@ -11,6 +11,7 @@ func _ready() -> void:
 	fighter_name = FIGHTER_NAME
 	sprite_base_path = SPRITE_BASE_PATH
 	placeholder_tint = Color(0.95, 0.20, 0.25)
+	cpu_difficulty = CpuDifficulty.BOSS
 	super._ready()
 
 

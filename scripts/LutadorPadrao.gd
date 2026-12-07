@@ -17,8 +17,8 @@ const ANIMATION_DEFINITIONS: Dictionary = {
 	"block":          {"file": "block.png",          "frames": 3,  "fps": 40, "frame_size": Vector2i(120, 220), "offset": Vector2(0, 0)},
 	"crouch_block":   {"file": "crouch_block.png",   "frames": 3,  "fps": 40, "frame_size": Vector2i(130, 220), "offset": Vector2(0, 0)},
 
-	"high_punch":     {"file": "high_punch.png",     "frames": 4,  "fps": 20, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
-	"low_punch":      {"file": "low_punch.png",      "frames": 4,  "fps": 20, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
+	"high_punch":     {"file": "high_punch.png",     "frames": 4,  "fps": 28, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
+	"low_punch":      {"file": "low_punch.png",      "frames": 4,  "fps": 30, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
 	"high_kick":      {"file": "high_kick.png",      "frames": 5,  "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(40, 0)},
 	"low_kick":       {"file": "low_kick.png",       "frames": 5,  "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(40, 0)},
 	"crouch_punch":   {"file": "crouch_punch.png",   "frames": 4,  "fps": 20, "frame_size": Vector2i(180, 220), "offset": Vector2(30, 0)},
@@ -28,7 +28,7 @@ const ANIMATION_DEFINITIONS: Dictionary = {
 
 	"sweep":          {"file": "sweep.png",          "frames": 5,  "fps": 16, "frame_size": Vector2i(220, 220), "offset": Vector2(50, 0)},
 	"spinning_kick":  {"file": "spinning_kick.png",  "frames": 6,  "fps": 16, "frame_size": Vector2i(220, 220), "offset": Vector2(30, 0)},
-	"uppercut":       {"file": "uppercut.png",       "frames": 5,  "fps": 18, "frame_size": Vector2i(160, 260), "offset": Vector2(20, -20)},
+	"uppercut":       {"file": "uppercut.png",       "frames": 5,  "fps": 10, "frame_size": Vector2i(160, 260), "offset": Vector2(20, -20)},
 	"spinning_punch": {"file": "spinning_punch.png", "frames": 5,  "fps": 18, "frame_size": Vector2i(200, 220), "offset": Vector2(30, 0)},
 
 	"hitstun":        {"file": "hitstun.png",        "frames": 3,  "fps": 12, "frame_size": Vector2i(150, 220), "offset": Vector2(-15, 0)},

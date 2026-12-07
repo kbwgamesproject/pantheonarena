@@ -15,6 +15,7 @@ signal hit_taken(hit_data: Dictionary, was_blocked: bool)
 signal defeated(fighter: LutadorBase)
 
 const FighterInputScript := preload("res://scripts/FighterInput.gd")
+const FighterAIScript := preload("res://scripts/FighterAI.gd")
 const HurtboxScript := preload("res://scripts/Hurtbox.gd")
 const HitboxScript := preload("res://scripts/Hitbox.gd")
 
@@ -36,10 +37,27 @@ enum State {
 	VICTORY,
 }
 
+enum KnockdownType {
+	STANDARD,
+	HORIZONTAL,
+	VERTICAL,
+}
+
+enum CpuDifficulty {
+	NORMAL,
+	HARD,
+	BOSS,
+}
+
 # --- PROPRIEDADES CONFIGURÁVEIS ---
 @export_group("Identificação e Oponente")
 @export var player_id: int = 1 ## 1 para P1, 2 para P2
 @export var is_cpu: bool = false ## Quando true, ignora controle humano e usa _process_cpu_input()
+@export var cpu_difficulty: CpuDifficulty = CpuDifficulty.NORMAL:
+	set(value):
+		cpu_difficulty = value
+		if fighter_ai:
+			fighter_ai.set_difficulty(value)
 @export var opponent: Node2D = null ## Se vazio, busca automaticamente no grupo "lutadores"
 
 @export_group("Física e Movimento")
@@ -70,12 +88,14 @@ var gravity: float = ProjectSettings.get_setting("physics/2d/default_gravity")
 
 # Componentes e estado atual do lutador
 var fighter_input: FighterInputScript
+var fighter_ai: FighterAIScript
 var current_state: State = State.IDLE
 var facing_direction: int = 1 ## 1 = olhando para direita, -1 = olhando para esquerda
 var current_health: float = 100.0
 var is_attacking: bool = false
 var is_crouching: bool = false
 var is_blocking: bool = false
+var controls_locked: bool = false
 var current_attack_id: String = ""
 
 var _base_sprite_offset: Vector2 = Vector2.ZERO
@@ -87,6 +107,12 @@ var _attack_hitbox_closed: bool = false
 var _attack_started_in_air: bool = false
 var _previous_state: State = State.IDLE
 var _previous_attack_was_crouch: bool = false
+var _previous_was_crouch: bool = false
+var _current_knockdown_type: KnockdownType = KnockdownType.STANDARD
+var _ko_anim_finished: bool = false
+var _ko_elapsed: float = 0.0
+var _punch_combo_count: int = 0
+var _punch_combo_reset_timer: float = 0.0
 var _shape_mode: String = "standing"
 var _current_attack_data: Dictionary = {}
 var _attack_catalog: Dictionary = {}
@@ -109,6 +135,7 @@ func _ready() -> void:
 		hitbox.fighter = self
 
 	fighter_input = FighterInputScript.new(player_id)
+	fighter_ai = FighterAIScript.new(cpu_difficulty)
 	_registrar_comandos_base()
 	_registrar_comandos_personagem()
 	_construir_catalogo_ataques_base()
@@ -127,6 +154,11 @@ func _physics_process(delta: float) -> void:
 	# 1. Atualiza leitura filtrada do controle/teclado (apenas se humano)
 	if not is_cpu:
 		fighter_input.update(delta, facing_direction)
+
+	if current_state != State.HITSTUN and _punch_combo_reset_timer > 0.0:
+		_punch_combo_reset_timer -= delta
+		if _punch_combo_reset_timer <= 0.0:
+			_punch_combo_count = 0
 
 	# 2. Gravidade universal (subida e queda mais rápidas com gravidade escalonada)
 	var was_on_floor := is_on_floor()
@@ -166,7 +198,7 @@ func _physics_process(delta: float) -> void:
 			_finalizar_ataque()
 		elif current_state in [State.JUMP, State.FALL]:
 			atualizar_orientacao()
-			_atualizar_estado_locomocao_chao(fighter_input.get_horizontal_axis())
+			_atualizar_estado_locomocao_chao(_get_move_h_axis())
 
 
 # --- MÁQUINA DE ESTADOS ---
@@ -176,6 +208,7 @@ func _transition_to(new_state: State, force: bool = false) -> void:
 
 	var old_state := current_state
 	_previous_state = old_state
+	_previous_was_crouch = is_crouching
 	_exit_state(old_state)
 	current_state = new_state
 	_enter_state(new_state)
@@ -199,14 +232,28 @@ func _exit_state(state: State) -> void:
 	else:
 		_previous_attack_was_crouch = false
 
+	if state == State.KNOCKDOWN or state == State.KO:
+		_current_knockdown_type = KnockdownType.STANDARD
+		if anim:
+			anim.speed_scale = 1.0
+
 
 func _enter_state(state: State) -> void:
-	is_blocking = (state == State.BLOCK or state == State.CROUCH_BLOCK)
-	is_crouching = (state == State.CROUCH or state == State.CROUCH_BLOCK)
+	is_blocking = (state == State.BLOCK or state == State.CROUCH_BLOCK or state == State.BLOCKSTUN)
+	is_crouching = (
+		state == State.CROUCH
+		or state == State.CROUCH_BLOCK
+		or (state == State.BLOCKSTUN and (_previous_was_crouch or _get_move_v_axis() > 0))
+	)
+	if state == State.KO:
+		_ko_anim_finished = false
+		_ko_elapsed = 0.0
 
 	match state:
 		State.CROUCH, State.CROUCH_BLOCK:
 			_set_collision_shape_profile("crouching")
+		State.BLOCKSTUN:
+			_set_collision_shape_profile("crouching" if is_crouching else "standing")
 		State.JUMP, State.FALL:
 			_set_collision_shape_profile("airborne")
 		State.ATTACK:
@@ -228,6 +275,12 @@ func _enter_state(state: State) -> void:
 			State.CROUCH, State.CROUCH_BLOCK:
 				hurtbox.set_invulnerable(false)
 				hurtbox.set_crouching()
+			State.BLOCKSTUN:
+				hurtbox.set_invulnerable(false)
+				if is_crouching:
+					hurtbox.set_crouching()
+				else:
+					hurtbox.set_standing()
 			State.JUMP, State.FALL:
 				hurtbox.set_invulnerable(false)
 				hurtbox.set_airborne()
@@ -264,7 +317,7 @@ func _enter_state(state: State) -> void:
 		State.CROUCH:
 			var ja_estava_agachado := (
 				_previous_state == State.CROUCH_BLOCK
-				or (_previous_state == State.BLOCKSTUN and is_crouching)
+				or (_previous_state == State.BLOCKSTUN and _previous_was_crouch)
 				or (_previous_state == State.ATTACK and _previous_attack_was_crouch)
 			)
 			if ja_estava_agachado:
@@ -294,8 +347,12 @@ func _enter_state(state: State) -> void:
 				tocar_primeira_animacao(["block", "idle"])
 		State.KNOCKDOWN:
 			tocar_primeira_animacao(["knockdown", "fall", "idle"])
+			if anim:
+				anim.speed_scale = 0.72 if _current_knockdown_type == KnockdownType.VERTICAL else 1.0
 		State.KO:
 			tocar_primeira_animacao(["ko", "knockdown", "idle"])
+			if anim:
+				anim.speed_scale = 0.85 if _current_knockdown_type == KnockdownType.VERTICAL else 1.0
 		State.VICTORY:
 			tocar_primeira_animacao(["victory", "idle"])
 
@@ -303,8 +360,7 @@ func _enter_state(state: State) -> void:
 func _process_state_locomotion(delta: float) -> void:
 	atualizar_orientacao()
 
-	if is_cpu:
-		_process_cpu_input(delta)
+	if controls_locked:
 		if is_on_floor():
 			velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
 			_transition_to(State.IDLE)
@@ -312,18 +368,21 @@ func _process_state_locomotion(delta: float) -> void:
 			_transition_to(State.JUMP if velocity.y < 0.0 else State.FALL)
 		return
 
-	var h_dir := fighter_input.get_horizontal_axis()
-	var v_dir := fighter_input.get_vertical_axis()
+	if is_cpu:
+		_process_cpu_input(delta)
+
+	var h_dir := _get_move_h_axis()
+	var v_dir := _get_move_v_axis()
 	var grounded := is_on_floor()
 
 	if grounded:
 		_air_move_dir = 0
-		var want_block := fighter_input.is_pressed("block")
+		var want_block := _is_block_pressed()
 		var want_crouch := v_dir > 0
 
 		# Bloqueio tem prioridade defensiva; ataques só disparam se não estiver bloqueando
 		if not want_block:
-			var comando := fighter_input.poll_command(true)
+			var comando := _poll_attack_command(true, false)
 			if not comando.is_empty():
 				executar_ataque(comando)
 				return
@@ -334,14 +393,14 @@ func _process_state_locomotion(delta: float) -> void:
 		elif want_crouch:
 			velocity.x = move_toward(velocity.x, 0.0, walk_speed)
 			_transition_to(State.CROUCH)
-		elif fighter_input.is_pressed("up"):
+		elif _consume_jump_pressed():
 			velocity.y = jump_velocity
 			_air_move_dir = h_dir
 			velocity.x = float(h_dir) * jump_horizontal_speed
 			_transition_to(State.JUMP)
 		else:
 			var andando_para_frente := (h_dir * facing_direction) > 0
-			var correndo := andando_para_frente and fighter_input.is_pressed("run")
+			var correndo := andando_para_frente and _is_run_pressed()
 			var target_speed := run_speed if correndo else walk_speed
 			if h_dir != 0:
 				velocity.x = float(h_dir) * target_speed
@@ -350,7 +409,7 @@ func _process_state_locomotion(delta: float) -> void:
 			_atualizar_estado_locomocao_chao(h_dir)
 	else:
 		# No ar permite ataques aéreos (voadora / flying_punch na diagonal, ou normais no pulo vertical)
-		var comando_ar := fighter_input.poll_command(false, _air_move_dir != 0)
+		var comando_ar := _poll_attack_command(false, _air_move_dir != 0)
 		if not comando_ar.is_empty():
 			executar_ataque(comando_ar)
 			return
@@ -359,18 +418,54 @@ func _process_state_locomotion(delta: float) -> void:
 
 
 func _atualizar_estado_locomocao_chao(h_dir: int) -> void:
-	if fighter_input.is_pressed("block"):
-		_transition_to(State.CROUCH_BLOCK if fighter_input.get_vertical_axis() > 0 else State.BLOCK)
+	if _is_block_pressed():
+		_transition_to(State.CROUCH_BLOCK if _get_move_v_axis() > 0 else State.BLOCK)
 		return
-	if fighter_input.get_vertical_axis() > 0:
+	if _get_move_v_axis() > 0:
 		_transition_to(State.CROUCH)
 		return
 	if h_dir == 0:
 		_transition_to(State.IDLE)
 	elif (h_dir * facing_direction) > 0:
-		_transition_to(State.RUN if fighter_input.is_pressed("run") else State.WALK_FORWARD)
+		_transition_to(State.RUN if _is_run_pressed() else State.WALK_FORWARD)
 	else:
 		_transition_to(State.WALK_BACK)
+
+
+func _get_move_h_axis() -> int:
+	if is_cpu and fighter_ai:
+		return fighter_ai.h_dir
+	return fighter_input.get_horizontal_axis()
+
+
+func _get_move_v_axis() -> int:
+	if is_cpu and fighter_ai:
+		return fighter_ai.v_dir
+	return fighter_input.get_vertical_axis()
+
+
+func _is_block_pressed() -> bool:
+	if is_cpu and fighter_ai:
+		return fighter_ai.want_block
+	return fighter_input.is_pressed("block")
+
+
+func _is_run_pressed() -> bool:
+	if is_cpu and fighter_ai:
+		return fighter_ai.want_run
+	return fighter_input.is_pressed("run")
+
+
+func _consume_jump_pressed() -> bool:
+	if is_cpu and fighter_ai:
+		return fighter_ai.consume_jump()
+	return fighter_input.is_pressed("up")
+
+
+func _poll_attack_command(grounded: bool, is_diagonal_air: bool) -> String:
+	if is_cpu and fighter_ai:
+		return fighter_ai.consume_command(grounded, is_diagonal_air)
+	return fighter_input.poll_command(grounded, is_diagonal_air)
 
 
 func _process_state_attack(delta: float) -> void:
@@ -414,21 +509,37 @@ func _process_state_stun(delta: float) -> void:
 	_state_timer -= delta
 	if _state_timer <= 0.0 and is_on_floor():
 		atualizar_orientacao()
-		_atualizar_estado_locomocao_chao(fighter_input.get_horizontal_axis())
+		_atualizar_estado_locomocao_chao(_get_move_h_axis())
 
 
 func _process_state_knockdown(delta: float) -> void:
 	if is_on_floor():
-		velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
+		var friction_mult := 0.65 if _current_knockdown_type == KnockdownType.HORIZONTAL else 1.0
+		velocity.x = move_toward(velocity.x, 0.0, ground_friction * friction_mult * delta)
 		_state_timer -= delta
-		if _state_timer <= 0.0:
+		if _state_timer <= 0.0 and absf(velocity.x) <= 20.0:
 			atualizar_orientacao()
 			_transition_to(State.IDLE)
 
 
 func _process_state_ko(delta: float) -> void:
+	_ko_elapsed += delta
+	if anim == null or (not anim.has_animation("ko") and not anim.has_animation("knockdown")):
+		if _ko_elapsed >= 0.6:
+			_ko_anim_finished = true
 	if is_on_floor():
-		velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
+		var friction_mult := 0.65 if _current_knockdown_type == KnockdownType.HORIZONTAL else 1.0
+		velocity.x = move_toward(velocity.x, 0.0, ground_friction * friction_mult * delta)
+
+
+func is_ko_finished() -> bool:
+	if current_state != State.KO:
+		return false
+	if not is_on_floor():
+		return false
+	if absf(velocity.x) > 20.0:
+		return false
+	return _ko_anim_finished or _ko_elapsed >= 1.0
 
 
 func _process_state_victory(delta: float) -> void:
@@ -451,13 +562,23 @@ func resetar_para_round(spawn_pos: Vector2, p_facing: int) -> void:
 	is_attacking = false
 	is_crouching = false
 	is_blocking = false
+	controls_locked = false
 	current_attack_id = ""
 	_state_timer = 0.0
 	_attack_elapsed = 0.0
 	_attack_hitbox_triggered = false
 	_attack_hitbox_closed = false
 	_attack_started_in_air = false
+	_current_knockdown_type = KnockdownType.STANDARD
+	_ko_anim_finished = false
+	_ko_elapsed = 0.0
+	_punch_combo_count = 0
+	_punch_combo_reset_timer = 0.0
 	_current_attack_data.clear()
+	if anim:
+		anim.speed_scale = 1.0
+	if fighter_ai:
+		fighter_ai.reset()
 	if hitbox and hitbox.is_active:
 		hitbox.deactivate()
 	if hurtbox:
@@ -485,7 +606,11 @@ func receber_golpe(hit_data: Dictionary) -> void:
 	)
 	var bloqueou := false
 	if em_postura_bloqueio:
-		var segurando_agachado := current_state == State.CROUCH_BLOCK or fighter_input.get_vertical_axis() > 0
+		var segurando_agachado := (
+			current_state == State.CROUCH_BLOCK
+			or (current_state == State.BLOCKSTUN and is_crouching)
+			or _get_move_v_axis() > 0
+		)
 		if segurando_agachado:
 			# Bloqueio agachado defende LOW e MID; overheads HIGH passam por cima da guarda baixa
 			bloqueou = (hit_height != HitboxScript.HitHeight.HIGH)
@@ -499,11 +624,16 @@ func receber_golpe(hit_data: Dictionary) -> void:
 		health_changed.emit(current_health, max_health)
 		velocity.x = knockback.x * 0.5 * float(attacker_facing)
 		_state_timer = float(hit_data.get("blockstun", 0.18))
+		_punch_combo_count = 0
+		_punch_combo_reset_timer = 0.0
 		hit_taken.emit(hit_data, true)
 		if current_health <= 0.0:
+			_current_knockdown_type = KnockdownType.STANDARD
 			_transition_to(State.KO)
 			defeated.emit(self)
 		else:
+			if is_cpu and fighter_ai:
+				fighter_ai.on_hit_taken(hit_data, true)
 			_transition_to(State.BLOCKSTUN, true)
 		return
 
@@ -513,16 +643,35 @@ func receber_golpe(hit_data: Dictionary) -> void:
 	health_changed.emit(current_health, max_health)
 	velocity = Vector2(knockback.x * float(attacker_facing), knockback.y)
 	hit_taken.emit(hit_data, false)
+	var kd_type := int(hit_data.get("knockdown_type", KnockdownType.STANDARD)) as KnockdownType
+	var causes_kd := bool(hit_data.get("causes_knockdown", false))
+	var atk_id := String(hit_data.get("attack_id", ""))
+	if atk_id == "high_punch" or atk_id == "low_punch":
+		_punch_combo_count += 1
+		_punch_combo_reset_timer = 0.35
+		if _punch_combo_count >= 4:
+			_punch_combo_count = 0
+			_punch_combo_reset_timer = 0.0
+			causes_kd = true
+			kd_type = KnockdownType.HORIZONTAL
+			velocity = Vector2(520.0 * float(attacker_facing), -340.0)
+	else:
+		_punch_combo_count = 0
+		_punch_combo_reset_timer = 0.0
 
 	if current_health <= 0.0:
 		if velocity.y == 0.0:
 			velocity.y = -220.0
+		_current_knockdown_type = kd_type
 		_transition_to(State.KO)
 		defeated.emit(self)
-	elif bool(hit_data.get("causes_knockdown", false)):
+	elif causes_kd:
+		_current_knockdown_type = kd_type
 		_state_timer = knockdown_duration
 		_transition_to(State.KNOCKDOWN, true)
 	else:
+		if is_cpu and fighter_ai:
+			fighter_ai.on_hit_taken(hit_data, false)
 		_state_timer = float(hit_data.get("hitstun", 0.28))
 		_transition_to(State.HITSTUN, true)
 
@@ -622,30 +771,30 @@ func _construir_catalogo_ataques_base() -> void:
 	_attack_catalog = {
 		"high_punch": {
 			"attack_id": "high_punch",
-			"startup": 0.06,
-			"active": 0.08,
-			"recovery": 0.14,
+			"startup": 0.04,
+			"active": 0.05,
+			"recovery": 0.05,
 			"hitbox_size": Vector2(100.0, 42.0),
 			"hitbox_offset": Vector2(70.0, -48.0),
-			"damage": 10.0,
-			"chip_damage": 2.0,
+			"damage": 3.0,
+			"chip_damage": 0.2,
 			"knockback": Vector2(150.0, 0.0),
-			"hitstun": 0.24,
+			"hitstun": 0.13,
 			"blockstun": 0.14,
 			"hit_height": HitboxScript.HitHeight.HIGH,
 			"causes_knockdown": false,
 		},
 		"low_punch": {
 			"attack_id": "low_punch",
-			"startup": 0.05,
-			"active": 0.08,
-			"recovery": 0.12,
+			"startup": 0.03,
+			"active": 0.05,
+			"recovery": 0.05,
 			"hitbox_size": Vector2(96.0, 40.0),
 			"hitbox_offset": Vector2(68.0, -5.0),
-			"damage": 8.0,
-			"chip_damage": 1.0,
+			"damage": 3.0,
+			"chip_damage": 0.2,
 			"knockback": Vector2(120.0, 0.0),
-			"hitstun": 0.20,
+			"hitstun": 0.115,
 			"blockstun": 0.12,
 			"hit_height": HitboxScript.HitHeight.MID,
 			"causes_knockdown": false,
@@ -657,8 +806,8 @@ func _construir_catalogo_ataques_base() -> void:
 			"recovery": 0.18,
 			"hitbox_size": Vector2(116.0, 46.0),
 			"hitbox_offset": Vector2(80.0, -54.0),
-			"damage": 14.0,
-			"chip_damage": 3.0,
+			"damage": 5.0,
+			"chip_damage": 0.25,
 			"knockback": Vector2(210.0, 0.0),
 			"hitstun": 0.30,
 			"blockstun": 0.18,
@@ -672,8 +821,8 @@ func _construir_catalogo_ataques_base() -> void:
 			"recovery": 0.15,
 			"hitbox_size": Vector2(110.0, 42.0),
 			"hitbox_offset": Vector2(76.0, 46.0),
-			"damage": 10.0,
-			"chip_damage": 2.0,
+			"damage": 5.0,
+			"chip_damage": 0.25,
 			"knockback": Vector2(140.0, 0.0),
 			"hitstun": 0.22,
 			"blockstun": 0.14,
@@ -688,13 +837,14 @@ func _construir_catalogo_ataques_base() -> void:
 			"hitbox_size": Vector2(132.0, 40.0),
 			"hitbox_offset": Vector2(90.0, 88.0),
 			"hurtbox_profile": "crouch",
-			"damage": 12.0,
-			"chip_damage": 2.0,
+			"damage": 5.0,
+			"chip_damage": 0.25,
 			"knockback": Vector2(120.0, -180.0),
 			"hitstun": 0.35,
 			"blockstun": 0.20,
 			"hit_height": HitboxScript.HitHeight.LOW,
 			"causes_knockdown": true,
+			"knockdown_type": KnockdownType.STANDARD,
 		},
 		"spinning_kick": {
 			"attack_id": "spinning_kick",
@@ -703,28 +853,30 @@ func _construir_catalogo_ataques_base() -> void:
 			"recovery": 0.24,
 			"hitbox_size": Vector2(128.0, 52.0),
 			"hitbox_offset": Vector2(76.0, -28.0),
-			"damage": 16.0,
-			"chip_damage": 3.0,
-			"knockback": Vector2(280.0, -220.0),
+			"damage": 7.0,
+			"chip_damage": 0.4,
+			"knockback": Vector2(520.0, -340.0),
 			"hitstun": 0.34,
 			"blockstun": 0.22,
 			"hit_height": HitboxScript.HitHeight.MID,
 			"causes_knockdown": true,
+			"knockdown_type": KnockdownType.HORIZONTAL,
 		},
 		"uppercut": {
 			"attack_id": "uppercut",
-			"startup": 0.08,
-			"active": 0.12,
-			"recovery": 0.28,
+			"startup": 0.12,
+			"active": 0.16,
+			"recovery": 0.22,
 			"hitbox_size": Vector2(82.0, 130.0),
 			"hitbox_offset": Vector2(60.0, -65.0),
-			"damage": 18.0,
-			"chip_damage": 4.0,
-			"knockback": Vector2(190.0, -420.0),
+			"damage": 9.0,
+			"chip_damage": 0.4,
+			"knockback": Vector2(120.0, -820.0),
 			"hitstun": 0.42,
 			"blockstun": 0.22,
 			"hit_height": HitboxScript.HitHeight.MID,
 			"causes_knockdown": true,
+			"knockdown_type": KnockdownType.VERTICAL,
 		},
 		"spinning_punch": {
 			"attack_id": "spinning_punch",
@@ -733,8 +885,8 @@ func _construir_catalogo_ataques_base() -> void:
 			"recovery": 0.22,
 			"hitbox_size": Vector2(124.0, 48.0),
 			"hitbox_offset": Vector2(68.0, -24.0),
-			"damage": 14.0,
-			"chip_damage": 3.0,
+			"damage": 6.0,
+			"chip_damage": 0.25,
 			"knockback": Vector2(250.0, -60.0),
 			"hitstun": 0.30,
 			"blockstun": 0.18,
@@ -749,8 +901,8 @@ func _construir_catalogo_ataques_base() -> void:
 			"hitbox_size": Vector2(96.0, 38.0),
 			"hitbox_offset": Vector2(68.0, 46.0),
 			"hurtbox_profile": "crouch",
-			"damage": 7.0,
-			"chip_damage": 1.0,
+			"damage": 3.0,
+			"chip_damage": 0.2,
 			"knockback": Vector2(110.0, 0.0),
 			"hitstun": 0.20,
 			"blockstun": 0.12,
@@ -765,8 +917,8 @@ func _construir_catalogo_ataques_base() -> void:
 			"hitbox_size": Vector2(112.0, 38.0),
 			"hitbox_offset": Vector2(78.0, 68.0),
 			"hurtbox_profile": "crouch",
-			"damage": 9.0,
-			"chip_damage": 2.0,
+			"damage": 3.0,
+			"chip_damage": 0.2,
 			"knockback": Vector2(130.0, 0.0),
 			"hitstun": 0.22,
 			"blockstun": 0.14,
@@ -782,13 +934,14 @@ func _construir_catalogo_ataques_base() -> void:
 			"hitbox_size": Vector2(59.0, 52.0),
 			"hitbox_offset": Vector2(105.5, 64.0),
 			"hurtbox_profile": "flying_attack",
-			"damage": 14.0,
-			"chip_damage": 3.0,
+			"damage": 8.0,
+			"chip_damage": 0.4,
 			"knockback": Vector2(240.0, -220.0),
 			"hitstun": 0.32,
 			"blockstun": 0.18,
 			"hit_height": HitboxScript.HitHeight.HIGH,
 			"causes_knockdown": true,
+			"knockdown_type": KnockdownType.STANDARD,
 		},
 		"flying_punch": {
 			"attack_id": "flying_punch",
@@ -799,8 +952,8 @@ func _construir_catalogo_ataques_base() -> void:
 			"hitbox_size": Vector2(52.0, 44.0),
 			"hitbox_offset": Vector2(96.0, -18.0),
 			"hurtbox_profile": "flying_attack",
-			"damage": 11.0,
-			"chip_damage": 2.0,
+			"damage": 5.0,
+			"chip_damage": 0.25,
 			"knockback": Vector2(170.0, -80.0),
 			"hitstun": 0.26,
 			"blockstun": 0.15,
@@ -1009,7 +1162,7 @@ func executar_ataque(attack_id: String) -> void:
 			"damage": 10.0,
 			"chip_damage": 2.0,
 			"knockback": Vector2(150.0, 0.0),
-			"hitstun": 0.24,
+			"hitstun": 0.13,
 			"blockstun": 0.14,
 			"hit_height": HitboxScript.HitHeight.MID,
 			"causes_knockdown": false,
@@ -1034,7 +1187,9 @@ func executar_ataque(attack_id: String) -> void:
 
 
 func _on_animation_finished(anim_name: StringName) -> void:
-	if current_state == State.ATTACK and String(anim_name) == current_attack_id:
+	if current_state == State.KO and String(anim_name) in ["ko", "knockdown", "idle"]:
+		_ko_anim_finished = true
+	elif current_state == State.ATTACK and String(anim_name) == current_attack_id:
 		if bool(_current_attack_data.get("cancel_on_land", false)) and not is_on_floor():
 			return
 		_finalizar_ataque()
@@ -1046,15 +1201,15 @@ func _finalizar_ataque() -> void:
 	is_attacking = false
 	if is_on_floor():
 		atualizar_orientacao()
-		_atualizar_estado_locomocao_chao(fighter_input.get_horizontal_axis())
+		_atualizar_estado_locomocao_chao(_get_move_h_axis())
 	else:
 		_transition_to(State.JUMP if velocity.y < 0.0 else State.FALL)
 
 
 # --- MÉTODOS VIRTUAIS (4 golpes especiais + IA da CPU) ---
-func _process_cpu_input(_delta: float) -> void:
-	# IA dos lutadores controlados pela CPU será implementada posteriormente
-	pass
+func _process_cpu_input(delta: float) -> void:
+	if fighter_ai:
+		fighter_ai.update(self, opponent, delta)
 
 
 func executar_especial_1() -> void:
